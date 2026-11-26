@@ -128,6 +128,12 @@ static CastleDataPoint *window_drag_original_polygon[MAX_DOCUMENT_WINDOWS];
 static size_t window_drag_polygon_point_count[MAX_DOCUMENT_WINDOWS];
 /** Index of the vertex being dragged within the selected polygon, or -1 for whole-polygon drag. */
 static short window_drag_vertex_index[MAX_DOCUMENT_WINDOWS];
+/** Mouse X position for edge hover detection in each document window. */
+static short window_edge_hover_x[MAX_DOCUMENT_WINDOWS];
+/** Mouse Y position for edge hover detection in each document window. */
+static short window_edge_hover_y[MAX_DOCUMENT_WINDOWS];
+/** Edge index for hover (start vertex index of the edge), or -1 if not hovering over an edge. */
+static short window_edge_hover_index[MAX_DOCUMENT_WINDOWS];
 /** VDI virtual workstation used to clear document work areas. */
 static VdiHdl vdi_handle;
 /** Number used to cascade newly opened windows. */
@@ -211,6 +217,27 @@ static short update_object_position(
     short work_width,
     short work_height
 );
+static void closest_point_on_segment(
+    long long query_x,
+    long long query_y,
+    long long x1,
+    long long y1,
+    long long x2,
+    long long y2,
+    long long *closest_x,
+    long long *closest_y
+);
+static short find_edge_index_for_hover(
+    short slot,
+    short mouse_x,
+    short mouse_y,
+    short work_x,
+    short work_y,
+    short work_width,
+    short work_height
+);
+static short insert_polygon_vertex(short slot, short edge_index, int new_x, int new_y);
+short document_window_handle_mouse_move(short x, short y);
 
 /**
  * Appends text to a bounded output buffer.
@@ -1037,6 +1064,371 @@ static short point_in_polygon(
 }
 
 /**
+ * Finds the closest point on a line segment to a query point.
+ *
+ * @param query_x Query point X coordinate.
+ * @param query_y Query point Y coordinate.
+ * @param x1 First segment endpoint X coordinate.
+ * @param y1 First segment endpoint Y coordinate.
+ * @param x2 Second segment endpoint X coordinate.
+ * @param y2 Second segment endpoint Y coordinate.
+ * @param closest_x Receives the closest point X coordinate.
+ * @param closest_y Receives the closest point Y coordinate.
+ */
+static void closest_point_on_segment(
+    long long query_x,
+    long long query_y,
+    long long x1,
+    long long y1,
+    long long x2,
+    long long y2,
+    long long *closest_x,
+    long long *closest_y
+)
+{
+    long long dx = x2 - x1;
+    long long dy = y2 - y1;
+    long double t;
+
+    if (dx == 0 && dy == 0)
+    {
+        *closest_x = x1;
+        *closest_y = y1;
+        return;
+    }
+
+    /* Calculate projection parameter t */
+    t = ((long double)(query_x - x1) * dx + (long double)(query_y - y1) * dy)
+        / ((long double)dx * dx + (long double)dy * dy);
+
+    /* Clamp t to [0, 1] to stay on the segment */
+    if (t < 0.0)
+    {
+        t = 0.0;
+    }
+    else if (t > 1.0)
+    {
+        t = 1.0;
+    }
+
+    *closest_x = x1 + (long long)(t * dx);
+    *closest_y = y1 + (long long)(t * dy);
+}
+
+/**
+ * Finds the edge index for the hover position on a selected polygon.
+ *
+ * @param slot Window slot index.
+ * @param mouse_x Mouse X coordinate in screen space.
+ * @param mouse_y Mouse Y coordinate in screen space.
+ * @param work_x Work-area left coordinate.
+ * @param work_y Work-area top coordinate.
+ * @param work_width Work-area width.
+ * @param work_height Work-area height.
+ * @return Edge index (start vertex index), or -1 if not near an edge.
+ */
+static short find_edge_index_for_hover(
+    short slot,
+    short mouse_x,
+    short mouse_y,
+    short work_x,
+    short work_y,
+    short work_width,
+    short work_height
+)
+{
+    const CastleDataCastle *castle;
+    long long origin_x;
+    long long baseline_y;
+    size_t polygon_index;
+    const CastleDataPolygon *polygon;
+    size_t i;
+    short edge_threshold = 8;
+    short point_threshold = 10;
+    long long min_distance;
+    short best_edge_index;
+    char log_msg[64];
+
+    sprintf(log_msg, "find_edge_index_for_hover: mouse=%d,%d", mouse_x, mouse_y);
+    app_logger_write(log_msg);
+
+    if (!window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        app_logger_write("No castle document");
+        return -1;
+    }
+
+    if (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
+        && window_selected_object_type[slot] != CASTLE_OBJECT_ROOF)
+    {
+        app_logger_write("Not a wall or roof");
+        return -1;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    polygon_index = window_selected_object_index[slot];
+
+    sprintf(log_msg, "Polygon index: %d, drawing count: %d", (int)polygon_index, (int)castle->drawing_count);
+    app_logger_write(log_msg);
+
+    if (polygon_index >= castle->drawing_count
+        || castle->drawing[polygon_index].type != CASTLE_DATA_DRAW_POLYGON)
+    {
+        app_logger_write("Invalid polygon index or type");
+        return -1;
+    }
+
+    polygon = &castle->drawing[polygon_index].value.polygon;
+    origin_x = (long long)work_x + ((long long)work_width - castle->width) / 2;
+    baseline_y = (long long)work_y + (long long)work_height - 12;
+
+    sprintf(log_msg, "Origin: %lld, Baseline: %lld", origin_x, baseline_y);
+    app_logger_write(log_msg);
+    sprintf(log_msg, "Polygon point count: %ld", (long)polygon->point_count);
+    app_logger_write(log_msg);
+
+    min_distance = LLONG_MAX;
+    best_edge_index = -1;
+
+    for (i = 0; i < polygon->point_count; i++)
+    {
+        size_t next_i = (i + 1) % polygon->point_count;
+        CastleDataPoint p1 = polygon->points[i];
+        CastleDataPoint p2 = polygon->points[next_i];
+        long long screen_x1 = origin_x + p1.x;
+        long long screen_y1 = baseline_y - p1.y;
+        long long screen_x2 = origin_x + p2.x;
+        long long screen_y2 = baseline_y - p2.y;
+        long long dist_to_p1;
+        long long dist_to_p2;
+        long long closest_x;
+        long long closest_y;
+        long long distance;
+
+        sprintf(log_msg, "Edge %d: (%lld,%lld) to (%lld,%lld)", (int)i, screen_x1, screen_y1, screen_x2, screen_y2);
+        app_logger_write(log_msg);
+
+        /* Calculate distance to endpoints */
+        dist_to_p1 = (mouse_x - screen_x1) * (mouse_x - screen_x1)
+                   + (mouse_y - screen_y1) * (mouse_y - screen_y1);
+        dist_to_p2 = (mouse_x - screen_x2) * (mouse_x - screen_x2)
+                   + (mouse_y - screen_y2) * (mouse_y - screen_y2);
+
+        sprintf(log_msg, "Dist to p1: %lld, p2: %lld", dist_to_p1, dist_to_p2);
+        app_logger_write(log_msg);
+
+        /* Skip if too close to existing vertices */
+        if (dist_to_p1 < point_threshold * point_threshold
+            || dist_to_p2 < point_threshold * point_threshold)
+        {
+            app_logger_write("Too close to vertex, skipping");
+            continue;
+        }
+
+        /* Find closest point on this segment */
+        closest_point_on_segment(mouse_x, mouse_y, screen_x1, screen_y1,
+                                  screen_x2, screen_y2, &closest_x, &closest_y);
+
+        /* Calculate distance to closest point on segment */
+        distance = (mouse_x - closest_x) * (mouse_x - closest_x)
+                 + (mouse_y - closest_y) * (mouse_y - closest_y);
+
+        sprintf(log_msg, "Distance to edge: %lld (threshold: %d)", distance, edge_threshold * edge_threshold);
+        app_logger_write(log_msg);
+
+        if (distance < edge_threshold * edge_threshold && distance < min_distance)
+        {
+            min_distance = distance;
+            best_edge_index = (short)i;
+            sprintf(log_msg, "New best edge: %d, distance: %lld", best_edge_index, min_distance);
+            app_logger_write(log_msg);
+        }
+    }
+
+    sprintf(log_msg, "Returning edge index: %d", best_edge_index);
+    app_logger_write(log_msg);
+
+    return best_edge_index;
+}
+
+/**
+ * Inserts a new vertex into a polygon at the specified edge index.
+ *
+ * @param slot Window slot index.
+ * @param edge_index Edge index (start vertex index where to insert).
+ * @param new_x New vertex X coordinate in castle space.
+ * @param new_y New vertex Y coordinate in castle space.
+ * @return Non-zero if the vertex was inserted successfully.
+ */
+static short insert_polygon_vertex(short slot, short edge_index, int new_x, int new_y)
+{
+    CastleDataCastle *castle;
+    size_t polygon_index;
+    CastleDataPolygon *polygon;
+    CastleDataPoint *new_points;
+    size_t insert_pos;
+    size_t i;
+
+    if (!window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    if (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
+        && window_selected_object_type[slot] != CASTLE_OBJECT_ROOF)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    polygon_index = window_selected_object_index[slot];
+
+    if (polygon_index >= castle->drawing_count
+        || castle->drawing[polygon_index].type != CASTLE_DATA_DRAW_POLYGON)
+    {
+        return 0;
+    }
+
+    polygon = &castle->drawing[polygon_index].value.polygon;
+
+    /* Insert after the edge start vertex (edge_index + 1) */
+    insert_pos = (size_t)edge_index + 1;
+    if (insert_pos > polygon->point_count)
+    {
+        insert_pos = polygon->point_count;
+    }
+
+    /* Allocate new point array */
+    new_points = (CastleDataPoint *)malloc(
+        (polygon->point_count + 1) * sizeof(CastleDataPoint)
+    );
+    if (!new_points)
+    {
+        return 0;
+    }
+
+    /* Copy points before insertion position */
+    for (i = 0; i < insert_pos; i++)
+    {
+        new_points[i] = polygon->points[i];
+    }
+
+    /* Insert new point */
+    new_points[insert_pos].x = new_x;
+    new_points[insert_pos].y = new_y;
+
+    /* Copy points after insertion position */
+    for (i = insert_pos; i < polygon->point_count; i++)
+    {
+        new_points[i + 1] = polygon->points[i];
+    }
+
+    /* Free old points and assign new array */
+    free(polygon->points);
+    polygon->points = new_points;
+    polygon->point_count++;
+
+    /* Mark document as modified */
+    window_modified[slot] = 1;
+
+    return 1;
+}
+
+/**
+ * Handles mouse movement to update edge hover state for selected polygons.
+ *
+ * @param x Mouse X coordinate in screen space.
+ * @param y Mouse Y coordinate in screen space.
+ * @return Non-zero if the mouse movement was handled by a document window.
+ */
+short document_window_handle_mouse_move(short x, short y)
+{
+    short slot;
+    short handle;
+    GRECT work_area;
+    short old_edge_index;
+    short new_edge_index;
+    char log_msg[64];
+
+    app_logger_write("document_window_handle_mouse_move called");
+
+    if (find_active_document(&handle) < 0)
+    {
+        app_logger_write("No active document found");
+        return 0;
+    }
+
+    slot = find_window_slot(handle);
+    if (slot < 0)
+    {
+        app_logger_write("Invalid window slot");
+        return 0;
+    }
+
+    sprintf(log_msg, "Slot: %d, Object type: %d", slot, window_selected_object_type[slot]);
+    app_logger_write(log_msg);
+
+    /* Only track edge hover when a polygon is selected and not dragging */
+    if (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
+        && window_selected_object_type[slot] != CASTLE_OBJECT_ROOF)
+    {
+        app_logger_write("No polygon selected");
+        window_edge_hover_index[slot] = -1;
+        return 0;
+    }
+
+    if (window_dragging[slot])
+    {
+        app_logger_write("Dragging in progress");
+        window_edge_hover_index[slot] = -1;
+        return 0;
+    }
+
+    /* Get work area coordinates */
+    wind_get(handle, WF_WORKXYWH, &work_area.g_x, &work_area.g_y,
+             &work_area.g_w, &work_area.g_h);
+
+    sprintf(log_msg, "Work area: x=%d,y=%d,w=%d,h=%d", work_area.g_x, work_area.g_y, work_area.g_w, work_area.g_h);
+    app_logger_write(log_msg);
+
+    /* Check if mouse is in work area */
+    if (!point_in_rectangle(x, y, work_area.g_x, work_area.g_y,
+                           work_area.g_w, work_area.g_h))
+    {
+        app_logger_write("Mouse not in work area");
+        window_edge_hover_index[slot] = -1;
+        return 0;
+    }
+
+    app_logger_write("Mouse in work area, checking edge hover");
+
+    /* Store current hover position */
+    window_edge_hover_x[slot] = x;
+    window_edge_hover_y[slot] = y;
+
+    /* Find edge index for hover position */
+    old_edge_index = window_edge_hover_index[slot];
+    new_edge_index = find_edge_index_for_hover(slot, x, y,
+                                                work_area.g_x, work_area.g_y,
+                                                work_area.g_w, work_area.g_h);
+
+    sprintf(log_msg, "Edge hover result: %d (old: %d)", new_edge_index, old_edge_index);
+    app_logger_write(log_msg);
+
+    /* Only redraw if edge hover state changed */
+    if (new_edge_index != old_edge_index)
+    {
+        window_edge_hover_index[slot] = new_edge_index;
+        redraw_window(handle, &work_area);
+        app_logger_write("Redraw triggered");
+    }
+
+    return 1;
+}
+
+/**
  * Handles a mouse click in the document work area to select castle objects.
  *
  * @param slot Window slot index.
@@ -1199,6 +1591,7 @@ static void handle_object_click(
                     /* This is a simplified approach - could be refined */
                     window_selected_object_type[slot] = CASTLE_OBJECT_WALL;
                     window_selected_object_index[slot] = drawing_index;
+                    app_logger_write("Polygon selected");
                     found = 1;
                     break;
                 }
@@ -1206,7 +1599,7 @@ static void handle_object_click(
         }
     }
 
-    /* If a polygon is already selected, check if click is on a vertex marker */
+    /* If a polygon is already selected, check if click is on a vertex marker or near an edge */
     if (!found && window_selected_object_type[slot] == CASTLE_OBJECT_WALL)
     {
         size_t polygon_index = window_selected_object_index[slot];
@@ -1217,6 +1610,7 @@ static void handle_object_click(
             short marker_size = 4; /* Must match draw_selection_highlight() */
             size_t i;
 
+            /* First check if clicking on a vertex marker */
             for (i = 0; i < polygon->point_count; i++)
             {
                 long long screen_x = origin_x + polygon->points[i].x;
@@ -1234,6 +1628,28 @@ static void handle_object_click(
                     window_drag_vertex_index[slot] = (short)i;
                     found = 1;
                     break;
+                }
+            }
+
+            /* If not on a vertex, check if clicking near an edge to insert a new vertex */
+            if (!found)
+            {
+                short edge_index = find_edge_index_for_hover(slot, mouse_x, mouse_y,
+                                                              work_x, work_y, work_width, work_height);
+                if (edge_index >= 0)
+                {
+                    /* Convert screen coordinates to castle coordinates */
+                    int new_x = (int)(mouse_x - origin_x);
+                    int new_y = (int)(baseline_y - mouse_y);
+
+                    /* Insert the new vertex */
+                    if (insert_polygon_vertex(slot, edge_index, new_x, new_y))
+                    {
+                        /* Keep polygon selected, don't start drag */
+                        found = 1;
+                        window_dragging[slot] = 0;
+                        window_drag_vertex_index[slot] = -1;
+                    }
                 }
             }
         }
@@ -1521,6 +1937,7 @@ static void draw_selection_highlight(
                 const CastleDataPolygon *polygon = &castle->drawing[index].value.polygon;
                 size_t i;
                 short marker_size = 4; /* Size of corner marker squares */
+                short hover_marker_size = 8; /* Size of edge hover marker */
 
                 for (i = 0; i < polygon->point_count; i++)
                 {
@@ -1540,6 +1957,69 @@ static void draw_selection_highlight(
                     marker_rect[3] = (short)(screen_y + marker_size / 2);
 
                     vr_recfl(vdi_handle, marker_rect);
+                }
+
+                /* Draw edge hover marker if cursor is near an edge */
+                if (window_edge_hover_index[slot] >= 0)
+                {
+                    char log_msg[64];
+                    size_t edge_start = (size_t)window_edge_hover_index[slot];
+                    size_t edge_end = (edge_start + 1) % polygon->point_count;
+                    CastleDataPoint p1 = polygon->points[edge_start];
+                    CastleDataPoint p2 = polygon->points[edge_end];
+                    long long screen_x1 = origin_x + p1.x;
+                    long long screen_y1 = baseline_y - p1.y;
+                    long long screen_x2 = origin_x + p2.x;
+                    long long screen_y2 = baseline_y - p2.y;
+                    long long closest_x;
+                    long long closest_y;
+                    short hover_marker_rect[4];
+
+                    sprintf(log_msg, "Drawing edge hover marker at index %d", window_edge_hover_index[slot]);
+                    app_logger_write(log_msg);
+
+                    /* Find closest point on the edge */
+                    closest_point_on_segment(window_edge_hover_x[slot], window_edge_hover_y[slot],
+                                              screen_x1, screen_y1, screen_x2, screen_y2,
+                                              &closest_x, &closest_y);
+
+                    sprintf(log_msg, "Closest point: %lld,%lld", closest_x, closest_y);
+                    app_logger_write(log_msg);
+
+                    /* Draw hover marker at the closest point */
+                    if (closest_x >= SHRT_MIN && closest_x <= SHRT_MAX
+                        && closest_y >= SHRT_MIN && closest_y <= SHRT_MAX)
+                    {
+                        short old_interior;
+                        short old_color;
+
+                        hover_marker_rect[0] = (short)(closest_x - hover_marker_size / 2);
+                        hover_marker_rect[1] = (short)(closest_y - hover_marker_size / 2);
+                        hover_marker_rect[2] = (short)(closest_x + hover_marker_size / 2);
+                        hover_marker_rect[3] = (short)(closest_y + hover_marker_size / 2);
+
+                        sprintf(log_msg, "Marker rect: %d,%d,%d,%d", hover_marker_rect[0], hover_marker_rect[1], hover_marker_rect[2], hover_marker_rect[3]);
+                        app_logger_write(log_msg);
+
+                        /* Save current fill attributes - we know the default is FIS_SOLID and color 0 */
+                        old_interior = FIS_SOLID;
+                        old_color = 0;
+
+                        /* Use solid black fill for hover marker to be visible on white background */
+                        vsf_interior(vdi_handle, FIS_SOLID);
+                        vsf_color(vdi_handle, 0); /* Black */
+                        vr_recfl(vdi_handle, hover_marker_rect);
+
+                        /* Restore fill attributes to white for subsequent drawing */
+                        vsf_interior(vdi_handle, old_interior);
+                        vsf_color(vdi_handle, 1); /* White */
+
+                        app_logger_write("Edge hover marker drawn");
+                    }
+                    else
+                    {
+                        app_logger_write("Closest point out of bounds, skipping marker");
+                    }
                 }
             }
             break;
@@ -2053,20 +2533,55 @@ static short find_active_document(short *handle)
     short unused_2;
     short unused_3;
     short slot;
+    short i;
+    char log_msg[64];
+
+    app_logger_write("find_active_document called");
 
     slot = -1;
     if (wind_get(0, WF_TOP, &top_handle, &unused_1, &unused_2, &unused_3))
     {
+        sprintf(log_msg, "Top handle: %d", top_handle);
+        app_logger_write(log_msg);
         slot = find_window_slot(top_handle);
+        sprintf(log_msg, "Slot from top: %d", slot);
+        app_logger_write(log_msg);
     }
     if (slot < 0)
     {
+        sprintf(log_msg, "Active doc handle: %d", active_document_handle);
+        app_logger_write(log_msg);
         top_handle = active_document_handle;
         slot = find_window_slot(top_handle);
+        sprintf(log_msg, "Slot from active: %d", slot);
+        app_logger_write(log_msg);
+    }
+    /* If still not found, search for any open document window */
+    if (slot < 0)
+    {
+        app_logger_write("Searching for any open document window");
+        for (i = 0; i < MAX_DOCUMENT_WINDOWS; i++)
+        {
+            sprintf(log_msg, "Slot %d: handle=%d, has_doc=%d", i, window_handles[i], window_has_castle_document[i]);
+            app_logger_write(log_msg);
+            if (window_handles[i] != 0 && window_has_castle_document[i])
+            {
+                slot = i;
+                sprintf(log_msg, "Found document at slot %d", slot);
+                app_logger_write(log_msg);
+                break;
+            }
+        }
     }
     if (slot >= 0)
     {
         *handle = window_handles[slot];
+        sprintf(log_msg, "Returning slot %d with handle %d", slot, *handle);
+        app_logger_write(log_msg);
+    }
+    else
+    {
+        app_logger_write("No document found, returning -1");
     }
 
     return slot;

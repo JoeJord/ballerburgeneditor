@@ -179,6 +179,15 @@ void document_window_handle_message(const short message[8]);
 short document_window_handle_click(short x, short y);
 
 /**
+ * Handles mouse movement to update edge hover state for selected polygons.
+ *
+ * @param x Mouse X coordinate in screen space.
+ * @param y Mouse Y coordinate in screen space.
+ * @return Non-zero if the mouse movement was handled by a document window.
+ */
+short document_window_handle_mouse_move(short x, short y);
+
+/**
  * Checks whether the active document has a selected object.
  *
  * @return Non-zero if an object is selected in the active document.

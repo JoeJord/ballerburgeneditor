@@ -111,30 +111,7 @@ int main(void)
     running = 1;
     while (running)
     {
-        event_flags = evnt_multi(
-            MU_MESAG | MU_BUTTON | MU_KEYBD,
-            1,
-            1,
-            1,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            0,
-            message,
-            0L,
-            &mouse_x,
-            &mouse_y,
-            &mouse_button,
-            &key_state,
-            &key,
-            &clicks
-        );
+        event_flags = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, message, 25L, &mouse_x, &mouse_y, &mouse_button, &key_state, &key, &clicks);
         action = MENU_ACTION_NONE;
         if (event_flags & MU_MESAG)
         {
@@ -166,6 +143,17 @@ int main(void)
         if ((event_flags & MU_KEYBD) && action == MENU_ACTION_NONE)
         {
             action = menu_handle_key(key, key_state);
+        }
+        /* Check mouse movement on every event loop iteration */
+        if (action == MENU_ACTION_NONE)
+        {
+            short current_mouse_x;
+            short current_mouse_y;
+            short current_button;
+            short current_key_state;
+
+            graf_mkstate(&current_mouse_x, &current_mouse_y, &current_button, &current_key_state);
+            document_window_handle_mouse_move(current_mouse_x, current_mouse_y);
         }
 
         switch (action)
