@@ -6,8 +6,8 @@ LDLIBS = -lgem
 TARGET = ../out/artifacts/ballered.prg
 TEST_TARGET = ../out/test-artifacts/castle_data_test
 CFLAGS += -Isrc -Isrc/io -Isrc/ui -Isrc/util
-SOURCES = src/main.c src/io/file_open.c src/io/castle_data.c src/ui/menu.c src/ui/about_dialog.c src/ui/app_resources.c src/ui/document_window.c src/ui/app_alerts.c src/ui/toolbar.c src/util/app_logger.c
-HEADERS = src/BALLERED.h src/io/file_open.h src/io/castle_data.h src/ui/menu.h src/ui/about_dialog.h src/ui/app_resources.h src/ui/document_window.h src/ui/app_alerts.h src/ui/toolbar.h src/util/app_logger.h
+SOURCES = src/main.c src/io/file_open.c src/io/castle_data.c src/ui/menu.c src/ui/about_dialog.c src/ui/app_resources.c src/ui/document_window.c src/ui/app_alerts.c src/ui/toolbar.c src/ui/util/ui_utils.c src/util/app_logger.c
+HEADERS = src/BALLERED.h src/io/file_open.h src/io/castle_data.h src/ui/menu.h src/ui/about_dialog.h src/ui/app_resources.h src/ui/document_window.h src/ui/app_alerts.h src/ui/toolbar.h src/ui/util/ui_utils.h src/util/app_logger.h
 RESOURCE = src/BALLERED.RSC
 RESOURCE_TARGET = $(dir $(TARGET))BALLERED.RSC
 

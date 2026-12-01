@@ -3,7 +3,9 @@
 #include "BALLERED.h"
 #include "app_resources.h"
 #include "app_alerts.h"
+#include "app_logger.h"
 #include "about_dialog.h"
+#include "util/ui_utils.h"
 
 /**
  * Displays the application information dialog.
@@ -28,8 +30,14 @@ void about_dialog_show(void)
     }
 
     form_center(about_tree, &x, &y, &width, &height);
+    if (!screen_update_begin())
+    {
+        app_logger_write("Unable to lock screen updates for About dialog.");
+        return;
+    }
     form_dial(FMD_START, 0, 0, 0, 0, x, y, width, height);
     objc_draw(about_tree, ROOT, MAX_DEPTH, x, y, width, height);
+    screen_update_end();
     exit_object = form_do(about_tree, 0);
     if (exit_object >= 0)
     {
@@ -39,5 +47,14 @@ void about_dialog_show(void)
             about_tree[BTN_ABOUT_OK].ob_state &= ~OS_SELECTED;
         }
     }
+    if (!screen_update_begin())
+    {
+        app_logger_write("Unable to lock screen updates to close About dialog.");
+        screen_cursor_hide();
+        form_dial(FMD_FINISH, 0, 0, 0, 0, x, y, width, height);
+        screen_cursor_show();
+        return;
+    }
     form_dial(FMD_FINISH, 0, 0, 0, 0, x, y, width, height);
+    screen_update_end();
 }
