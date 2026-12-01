@@ -148,10 +148,23 @@ It requires the `-999` file terminator, `-1` castle terminators, and `-9`
 polygon terminators; `-2` fill-style changes and `-4` filled/outline toggles
 are retained in the model. A malformed file is rejected before a document
 window is opened. The selected castle's polygon geometry is drawn in the
-document work area at one-to-one scale, horizontally centered with its
-baseline near the bottom of the work area. The renderer also draws the castle's
+document work area, horizontally centered with its baseline near the bottom
+when fully visible. Oversized castles provide GEM horizontal and vertical
+scrollbars; arrow, page, and slider messages update the castle content offsets
+and redraw the work area.
+The bounds and slider proportions are recalculated as objects or polygon points
+move, so enlarged geometry remains reachable. Resizing a document window updates
+the slider ranges and redraws the castle using the current, clamped scroll
+offsets. Maximizing and restoring a window also recomputes the scroll ranges
+and redraws the complete work area. The renderer also draws the castle's
 king, cannon positions, and starting money, powder, and cannonball inventories
 using the original game's sprite command streams and resource-grid spacing.
+While dragging an object or polygon point, the viewport scrolls in timed
+increments to keep the complete dragged object inside the work area, including
+when the pointer remains stationary. Drag coordinates compensate for viewport
+scrolling and changing castle bounds so the grabbed point stays aligned with the
+pointer. If an object is larger than the visible work area, auto-scrolling
+follows the pointer at the edges.
 Castle objects (throne, cannons, resource storage areas, and wind vane) are only
 rendered when their positions are valid (coordinates >= 0); positions set to -1
 are treated as unset and skipped. The king and all three resource storage areas

@@ -33,6 +33,16 @@
 #define WIND_VANE_FLAG_LOWER_Y_OFFSET 11
 /** Extra pixels repainted around an edge marker to clear rasterization artifacts. */
 #define EDGE_MARKER_REDRAW_PADDING 2
+/** Gap in screen pixels between a selected object and its highlight frame. */
+#define SELECTION_FRAME_PADDING 2
+/** Castle-coordinate to screen-pixel scaling factor. */
+#define CASTLE_DISPLAY_SCALE 1
+/** Screen-space margin around an oversized castle. */
+#define CASTLE_SCROLL_MARGIN 12
+/** Minimum screen-space gap between a dragged object and a work-area edge. */
+#define DRAG_AUTO_SCROLL_EDGE 12
+/** Scroll distance applied per drag timer tick. */
+#define DRAG_AUTO_SCROLL_STEP 8
 
 enum
 {
@@ -117,6 +127,14 @@ static short window_selected_object_type[MAX_DOCUMENT_WINDOWS];
 static size_t window_selected_object_index[MAX_DOCUMENT_WINDOWS];
 /** Whether an object is currently being dragged in each document window. */
 static short window_dragging[MAX_DOCUMENT_WINDOWS];
+/** Horizontal scroll offset of the scaled castle content in pixels. */
+static long long window_scroll_x[MAX_DOCUMENT_WINDOWS];
+/** Vertical scroll offset of the scaled castle content in pixels. */
+static long long window_scroll_y[MAX_DOCUMENT_WINDOWS];
+/** Castle origin when the current drag started. */
+static long long window_drag_start_origin_x[MAX_DOCUMENT_WINDOWS];
+/** Castle baseline when the current drag started. */
+static long long window_drag_start_baseline_y[MAX_DOCUMENT_WINDOWS];
 /** Mouse X position where drag started in each document window. */
 static short window_drag_start_x[MAX_DOCUMENT_WINDOWS];
 /** Mouse Y position where drag started in each document window. */
@@ -256,6 +274,535 @@ static short find_edge_index_for_hover(
 );
 static short insert_polygon_vertex(short slot, short edge_index, int new_x, int new_y);
 short document_window_handle_mouse_move(short x, short y);
+
+/** Bounds of all castle geometry and positioned objects in castle coordinates. */
+typedef struct
+{
+    long long minimum_x;
+    long long minimum_y;
+    long long maximum_x;
+    long long maximum_y;
+} CastleViewBounds;
+
+/** Expands castle bounds to include one coordinate pair. */
+static void include_castle_bounds(
+    CastleViewBounds *bounds,
+    long long minimum_x,
+    long long minimum_y,
+    long long maximum_x,
+    long long maximum_y
+)
+{
+    if (minimum_x < bounds->minimum_x)
+    {
+        bounds->minimum_x = minimum_x;
+    }
+    if (minimum_y < bounds->minimum_y)
+    {
+        bounds->minimum_y = minimum_y;
+    }
+    if (maximum_x > bounds->maximum_x)
+    {
+        bounds->maximum_x = maximum_x;
+    }
+    if (maximum_y > bounds->maximum_y)
+    {
+        bounds->maximum_y = maximum_y;
+    }
+}
+
+/** Calculates castle-coordinate bounds, including geometry beyond the nominal width. */
+static CastleViewBounds castle_view_bounds(const CastleDataCastle *castle)
+{
+    CastleViewBounds bounds;
+    size_t index;
+    size_t drawing_index;
+    size_t point_index;
+
+    bounds.minimum_x = 0;
+    bounds.minimum_y = 0;
+    bounds.maximum_x = castle->width > 0 ? castle->width : 1;
+    bounds.maximum_y = 1;
+
+    for (drawing_index = 0; drawing_index < castle->drawing_count; drawing_index++)
+    {
+        const CastleDataDrawing *drawing = &castle->drawing[drawing_index];
+        if (drawing->type != CASTLE_DATA_DRAW_POLYGON)
+        {
+            continue;
+        }
+        for (point_index = 0;
+             point_index < drawing->value.polygon.point_count;
+             point_index++)
+        {
+            const CastleDataPoint *point = &drawing->value.polygon.points[point_index];
+            include_castle_bounds(
+                &bounds, point->x, point->y, point->x, point->y);
+        }
+    }
+
+    if (castle_data_is_point_set(&castle->throne))
+    {
+        include_castle_bounds(
+            &bounds,
+            castle->throne.x,
+            castle->throne.y,
+            (long long)castle->throne.x + 30,
+            (long long)castle->throne.y + 25
+        );
+    }
+    for (index = 0; index < castle->cannon_count; index++)
+    {
+        if (castle_data_is_point_set(&castle->cannons[index]))
+        {
+            include_castle_bounds(
+                &bounds,
+                castle->cannons[index].x,
+                castle->cannons[index].y,
+                (long long)castle->cannons[index].x + 20,
+                (long long)castle->cannons[index].y + 20
+            );
+        }
+    }
+    if (castle_data_is_point_set(&castle->wind_vane))
+    {
+        include_castle_bounds(
+            &bounds,
+            (long long)castle->wind_vane.x - WIND_VANE_CLEAR_WIDTH / 2,
+            castle->wind_vane.y,
+            (long long)castle->wind_vane.x + WIND_VANE_CLEAR_WIDTH / 2,
+            (long long)castle->wind_vane.y + WIND_VANE_CLEAR_HEIGHT
+        );
+    }
+    if (castle_data_is_point_set(&castle->money))
+    {
+        include_castle_bounds(
+            &bounds,
+            castle->money.x,
+            castle->money.y,
+            (long long)castle->money.x + castle->money_storage.width,
+            (long long)castle->money.y + castle->money_storage.height
+        );
+    }
+    if (castle_data_is_point_set(&castle->powder))
+    {
+        include_castle_bounds(
+            &bounds,
+            castle->powder.x,
+            castle->powder.y,
+            (long long)castle->powder.x + castle->powder_storage.width,
+            (long long)castle->powder.y + castle->powder_storage.height
+        );
+    }
+    if (castle_data_is_point_set(&castle->cannonballs))
+    {
+        include_castle_bounds(
+            &bounds,
+            castle->cannonballs.x,
+            castle->cannonballs.y,
+            (long long)castle->cannonballs.x + castle->cannonball_storage.width,
+            (long long)castle->cannonballs.y + castle->cannonball_storage.height
+        );
+    }
+    return bounds;
+}
+
+/** Returns the selected draggable object's bounds in castle coordinates. */
+static short dragged_object_view_bounds(
+    short slot,
+    const CastleDataCastle *castle,
+    CastleViewBounds *bounds
+)
+{
+    size_t index;
+
+    bounds->minimum_x = LLONG_MAX;
+    bounds->minimum_y = LLONG_MAX;
+    bounds->maximum_x = LLONG_MIN;
+    bounds->maximum_y = LLONG_MIN;
+
+    switch (window_selected_object_type[slot])
+    {
+        case CASTLE_OBJECT_THRONE:
+            if (castle_data_is_point_set(&castle->throne))
+            {
+                include_castle_bounds(
+                    bounds,
+                    castle->throne.x,
+                    castle->throne.y,
+                    (long long)castle->throne.x + 30,
+                    (long long)castle->throne.y + 25
+                );
+            }
+            break;
+        case CASTLE_OBJECT_CANNON:
+            index = window_selected_object_index[slot];
+            if (index < castle->cannon_count
+                && castle_data_is_point_set(&castle->cannons[index]))
+            {
+                include_castle_bounds(
+                    bounds,
+                    castle->cannons[index].x,
+                    castle->cannons[index].y,
+                    (long long)castle->cannons[index].x + 20,
+                    (long long)castle->cannons[index].y + 20
+                );
+            }
+            break;
+        case CASTLE_OBJECT_WIND_VANE:
+            if (castle_data_is_point_set(&castle->wind_vane))
+            {
+                include_castle_bounds(
+                    bounds,
+                    (long long)castle->wind_vane.x
+                        - WIND_VANE_CLEAR_WIDTH / 2,
+                    castle->wind_vane.y,
+                    (long long)castle->wind_vane.x
+                        + WIND_VANE_CLEAR_WIDTH / 2,
+                    (long long)castle->wind_vane.y
+                        + WIND_VANE_CLEAR_HEIGHT
+                );
+            }
+            break;
+        case CASTLE_OBJECT_MONEY:
+            if (castle_data_is_point_set(&castle->money))
+            {
+                include_castle_bounds(
+                    bounds,
+                    castle->money.x,
+                    castle->money.y,
+                    (long long)castle->money.x + castle->money_storage.width,
+                    (long long)castle->money.y + castle->money_storage.height
+                );
+            }
+            break;
+        case CASTLE_OBJECT_POWDER:
+            if (castle_data_is_point_set(&castle->powder))
+            {
+                include_castle_bounds(
+                    bounds,
+                    castle->powder.x,
+                    castle->powder.y,
+                    (long long)castle->powder.x + castle->powder_storage.width,
+                    (long long)castle->powder.y + castle->powder_storage.height
+                );
+            }
+            break;
+        case CASTLE_OBJECT_CANNONBALLS:
+            if (castle_data_is_point_set(&castle->cannonballs))
+            {
+                include_castle_bounds(
+                    bounds,
+                    castle->cannonballs.x,
+                    castle->cannonballs.y,
+                    (long long)castle->cannonballs.x
+                        + castle->cannonball_storage.width,
+                    (long long)castle->cannonballs.y
+                        + castle->cannonball_storage.height
+                );
+            }
+            break;
+        case CASTLE_OBJECT_WALL:
+        case CASTLE_OBJECT_ROOF:
+        {
+            size_t polygon_index = window_selected_object_index[slot];
+            const CastleDataPolygon *polygon;
+
+            if (polygon_index >= castle->drawing_count
+                || castle->drawing[polygon_index].type
+                    != CASTLE_DATA_DRAW_POLYGON)
+            {
+                break;
+            }
+            polygon = &castle->drawing[polygon_index].value.polygon;
+            if (window_drag_vertex_index[slot] >= 0
+                && (size_t)window_drag_vertex_index[slot]
+                    < polygon->point_count)
+            {
+                const CastleDataPoint *point = &polygon->points[
+                    window_drag_vertex_index[slot]
+                ];
+                include_castle_bounds(
+                    bounds, point->x, point->y, point->x, point->y);
+            }
+            else
+            {
+                for (index = 0; index < polygon->point_count; index++)
+                {
+                    const CastleDataPoint *point = &polygon->points[index];
+                    include_castle_bounds(
+                        bounds, point->x, point->y, point->x, point->y);
+                }
+            }
+            break;
+        }
+        default:
+            break;
+    }
+
+    return bounds->minimum_x != LLONG_MAX;
+}
+
+/** Returns the castle's scaled horizontal content extent including margins. */
+static long long castle_content_width(const CastleDataCastle *castle)
+{
+    CastleViewBounds bounds = castle_view_bounds(castle);
+    return (bounds.maximum_x - bounds.minimum_x) * CASTLE_DISPLAY_SCALE
+        + 2 * CASTLE_SCROLL_MARGIN;
+}
+
+/** Returns the castle's scaled vertical content extent including margins. */
+static long long castle_content_height(const CastleDataCastle *castle)
+{
+    CastleViewBounds bounds = castle_view_bounds(castle);
+    return (bounds.maximum_y - bounds.minimum_y) * CASTLE_DISPLAY_SCALE
+        + 2 * CASTLE_SCROLL_MARGIN;
+}
+
+/** Updates GEM scroll sliders and clamps offsets for the selected castle. */
+static void update_castle_scroll_state(short slot)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    long long content_width;
+    long long content_height;
+    long long max_x;
+    long long max_y;
+    short slider_size;
+    short slider_position;
+    const CastleDataCastle *castle;
+
+    if (slot < 0
+        || slot >= MAX_DOCUMENT_WINDOWS
+        || !window_handles[slot]
+        || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return;
+    }
+    if (!wind_get(
+        window_handles[slot],
+        WF_WORKXYWH,
+        &work_x,
+        &work_y,
+        &work_width,
+        &work_height
+    ))
+    {
+        return;
+    }
+
+    castle = &window_documents[slot].castles[
+        window_selected_castles[slot]
+    ];
+    content_width = castle_content_width(castle);
+    content_height = castle_content_height(castle);
+    max_x = content_width > work_width ? content_width - work_width : 0;
+    max_y = content_height > work_height ? content_height - work_height : 0;
+    if (window_scroll_x[slot] < 0)
+    {
+        window_scroll_x[slot] = 0;
+    }
+    if (window_scroll_x[slot] > max_x)
+    {
+        window_scroll_x[slot] = max_x;
+    }
+    if (window_scroll_y[slot] < 0)
+    {
+        window_scroll_y[slot] = 0;
+    }
+    if (window_scroll_y[slot] > max_y)
+    {
+        window_scroll_y[slot] = max_y;
+    }
+
+    slider_size = max_x > 0
+        ? (short)((long long)work_width * 1000 / content_width)
+        : 1000;
+    if (slider_size < 1)
+    {
+        slider_size = 1;
+    }
+    slider_position = max_x > 0
+        ? (short)(window_scroll_x[slot] * 1000 / max_x)
+        : 0;
+    wind_set(window_handles[slot], WF_HSLSIZE, slider_size, 0, 0, 0);
+    wind_set(window_handles[slot], WF_HSLIDE, slider_position, 0, 0, 0);
+
+    slider_size = max_y > 0
+        ? (short)((long long)work_height * 1000 / content_height)
+        : 1000;
+    if (slider_size < 1)
+    {
+        slider_size = 1;
+    }
+    slider_position = max_y > 0
+        ? (short)(window_scroll_y[slot] * 1000 / max_y)
+        : 0;
+    wind_set(window_handles[slot], WF_VSLSIZE, slider_size, 0, 0, 0);
+    wind_set(window_handles[slot], WF_VSLIDE, slider_position, 0, 0, 0);
+}
+
+/** Returns the horizontal origin of a castle with its current scroll offset. */
+static long long calculate_castle_origin_x(
+    short slot,
+    short work_x,
+    short work_width,
+    const CastleDataCastle *castle
+)
+{
+    CastleViewBounds bounds = castle_view_bounds(castle);
+    long long content_width = castle_content_width(castle);
+    if (content_width <= work_width)
+    {
+        return (long long)work_x
+            + ((long long)work_width - content_width) / 2
+            + CASTLE_SCROLL_MARGIN
+            - bounds.minimum_x * CASTLE_DISPLAY_SCALE;
+    }
+    return (long long)work_x + CASTLE_SCROLL_MARGIN
+        - bounds.minimum_x * CASTLE_DISPLAY_SCALE - window_scroll_x[slot];
+}
+
+/** Returns the vertical baseline of a castle with its current scroll offset. */
+static long long calculate_castle_baseline_y(
+    short slot,
+    short work_y,
+    short work_height,
+    const CastleDataCastle *castle
+)
+{
+    CastleViewBounds bounds = castle_view_bounds(castle);
+    long long content_height = castle_content_height(castle);
+    if (content_height <= work_height)
+    {
+        return (long long)work_y + work_height - CASTLE_SCROLL_MARGIN
+            - bounds.minimum_y * CASTLE_DISPLAY_SCALE;
+    }
+    return (long long)work_y + CASTLE_SCROLL_MARGIN
+        + bounds.maximum_y * CASTLE_DISPLAY_SCALE - window_scroll_y[slot];
+}
+
+/** Scrolls the viewport to keep the complete dragged object visible. */
+static short auto_scroll_dragged_castle(
+    short slot,
+    short mouse_x,
+    short mouse_y,
+    short work_x,
+    short work_y,
+    short work_width,
+    short work_height
+)
+{
+    long long previous_x;
+    long long previous_y;
+    long long origin_x;
+    long long baseline_y;
+    long long object_left;
+    long long object_right;
+    long long object_top;
+    long long object_bottom;
+    long long work_left;
+    long long work_right;
+    long long work_top;
+    long long work_bottom;
+    CastleViewBounds bounds;
+    const CastleDataCastle *castle;
+
+    if (!window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    if (!dragged_object_view_bounds(slot, castle, &bounds))
+    {
+        return 0;
+    }
+
+    previous_x = window_scroll_x[slot];
+    previous_y = window_scroll_y[slot];
+    origin_x = calculate_castle_origin_x(slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(
+        slot, work_y, work_height, castle);
+    object_left = origin_x + bounds.minimum_x * CASTLE_DISPLAY_SCALE;
+    object_right = origin_x + bounds.maximum_x * CASTLE_DISPLAY_SCALE;
+    object_top = baseline_y - bounds.maximum_y * CASTLE_DISPLAY_SCALE;
+    object_bottom = baseline_y - bounds.minimum_y * CASTLE_DISPLAY_SCALE;
+    work_left = work_x + DRAG_AUTO_SCROLL_EDGE;
+    work_right = work_x + work_width - DRAG_AUTO_SCROLL_EDGE;
+    work_top = work_y + DRAG_AUTO_SCROLL_EDGE;
+    work_bottom = work_y + work_height - DRAG_AUTO_SCROLL_EDGE;
+
+    if (object_right - object_left > work_right - work_left)
+    {
+        if (mouse_x < work_left)
+        {
+            window_scroll_x[slot] -= DRAG_AUTO_SCROLL_STEP;
+        }
+        else if (mouse_x >= work_right)
+        {
+            window_scroll_x[slot] += DRAG_AUTO_SCROLL_STEP;
+        }
+    }
+    else if (object_left < work_left)
+    {
+        window_scroll_x[slot] -= DRAG_AUTO_SCROLL_STEP;
+    }
+    else if (object_right > work_right)
+    {
+        window_scroll_x[slot] += DRAG_AUTO_SCROLL_STEP;
+    }
+
+    if (object_bottom - object_top > work_bottom - work_top)
+    {
+        if (mouse_y < work_top)
+        {
+            window_scroll_y[slot] -= DRAG_AUTO_SCROLL_STEP;
+        }
+        else if (mouse_y >= work_bottom)
+        {
+            window_scroll_y[slot] += DRAG_AUTO_SCROLL_STEP;
+        }
+    }
+    else if (object_top < work_top)
+    {
+        window_scroll_y[slot] -= DRAG_AUTO_SCROLL_STEP;
+    }
+    else if (object_bottom > work_bottom)
+    {
+        window_scroll_y[slot] += DRAG_AUTO_SCROLL_STEP;
+    }
+
+    update_castle_scroll_state(slot);
+    return previous_x != window_scroll_x[slot]
+        || previous_y != window_scroll_y[slot];
+}
+
+/** Converts a castle coordinate to a scaled screen coordinate. */
+static long long castle_screen_x(long long origin_x, long long castle_x)
+{
+    return origin_x + castle_x * CASTLE_DISPLAY_SCALE;
+}
+
+/** Converts a castle coordinate to a scaled screen coordinate on the Y axis. */
+static long long castle_screen_y(long long baseline_y, long long castle_y)
+{
+    return baseline_y - castle_y * CASTLE_DISPLAY_SCALE;
+}
+
+/** Converts a screen delta to a castle coordinate delta. */
+static int castle_delta_from_screen(long long screen_delta)
+{
+    if (screen_delta >= 0)
+    {
+        return (int)((screen_delta + CASTLE_DISPLAY_SCALE / 2) / CASTLE_DISPLAY_SCALE);
+    }
+    return (int)((screen_delta - CASTLE_DISPLAY_SCALE / 2) / CASTLE_DISPLAY_SCALE);
+}
 
 /**
  * Appends text to a bounded output buffer.
@@ -602,8 +1149,8 @@ static void draw_sprite(
                 break;
             }
             local_y = *drawing++;
-            screen_x = origin_x + local_x;
-            screen_y = baseline_y - local_y;
+            screen_x = origin_x + local_x * CASTLE_DISPLAY_SCALE;
+            screen_y = baseline_y - local_y * CASTLE_DISPLAY_SCALE;
             if (screen_x < SHRT_MIN || screen_x > SHRT_MAX
                 || screen_y < SHRT_MIN || screen_y > SHRT_MAX)
             {
@@ -709,8 +1256,8 @@ static void draw_resource_placeholder(
     {
         for (index = 0; index < 15; index++)
         {
-            screen_x = origin_x + money_sack_outline[index * 2];
-            screen_y = baseline_y - money_sack_outline[index * 2 + 1];
+            screen_x = origin_x + money_sack_outline[index * 2] * CASTLE_DISPLAY_SCALE;
+            screen_y = baseline_y - money_sack_outline[index * 2 + 1] * CASTLE_DISPLAY_SCALE;
             if (screen_x < SHRT_MIN || screen_x > SHRT_MAX
                 || screen_y < SHRT_MIN || screen_y > SHRT_MAX)
             {
@@ -739,8 +1286,8 @@ static void draw_resource_placeholder(
                 {
                     continue;
                 }
-                screen_x = origin_x + column;
-                screen_y = baseline_y - row;
+                screen_x = origin_x + column * CASTLE_DISPLAY_SCALE;
+                screen_y = baseline_y - row * CASTLE_DISPLAY_SCALE;
                 if (screen_x < SHRT_MIN || screen_x > SHRT_MAX
                     || screen_y < SHRT_MIN || screen_y > SHRT_MAX)
                 {
@@ -861,10 +1408,10 @@ static void draw_resource_stack(
     }
 
     draw_white_rectangle(
-        origin_x + position.x,
-        baseline_y - position.y - storage.height + 1,
-        (long long)storage.width + 1,
-        (long long)storage.height + 1
+        castle_screen_x(origin_x, position.x),
+        castle_screen_y(baseline_y, position.y + storage.height) + 1,
+        (long long)storage.width * CASTLE_DISPLAY_SCALE + 1,
+        (long long)storage.height * CASTLE_DISPLAY_SCALE + 1
     );
 
     columns = ((unsigned long)storage.width - 1) / (unsigned short)step_x + 1;
@@ -884,8 +1431,10 @@ static void draw_resource_stack(
             if (drawn < item_count)
             {
                 draw_sprite(
-                    origin_x + position.x + (long long)column * step_x,
-                    baseline_y - position.y - (long long)row * step_y,
+                    castle_screen_x(origin_x, position.x)
+                        + (long long)column * step_x * CASTLE_DISPLAY_SCALE,
+                    castle_screen_y(baseline_y, position.y)
+                        - (long long)row * step_y * CASTLE_DISPLAY_SCALE,
                     sprite,
                     0,
                     0
@@ -894,8 +1443,10 @@ static void draw_resource_stack(
             else if (placeholder_type == RESOURCE_PLACEHOLDER_BALL)
             {
                 draw_sprite(
-                    origin_x + position.x + (long long)column * step_x,
-                    baseline_y - position.y - (long long)row * step_y,
+                    castle_screen_x(origin_x, position.x)
+                        + (long long)column * step_x * CASTLE_DISPLAY_SCALE,
+                    castle_screen_y(baseline_y, position.y)
+                        - (long long)row * step_y * CASTLE_DISPLAY_SCALE,
                     sprite,
                     1,
                     1
@@ -905,8 +1456,10 @@ static void draw_resource_stack(
             {
                 draw_resource_placeholder(
                     placeholder_type,
-                    origin_x + position.x + (long long)column * step_x,
-                    baseline_y - position.y - (long long)row * step_y
+                    castle_screen_x(origin_x, position.x)
+                        + (long long)column * step_x * CASTLE_DISPLAY_SCALE,
+                    castle_screen_y(baseline_y, position.y)
+                        - (long long)row * step_y * CASTLE_DISPLAY_SCALE
                 );
             }
             drawn++;
@@ -938,8 +1491,8 @@ static void draw_wind_vane(
         return;
     }
 
-    vane_x = origin_x + position.x;
-    vane_y = baseline_y - position.y;
+    vane_x = castle_screen_x(origin_x, position.x);
+    vane_y = castle_screen_y(baseline_y, position.y);
     if (vane_x < SHRT_MIN || vane_x + WIND_VANE_FLAG_TIP_X_OFFSET > SHRT_MAX
         || vane_y - WIND_VANE_CLEAR_HEIGHT < SHRT_MIN || vane_y > SHRT_MAX)
     {
@@ -994,14 +1547,14 @@ static void draw_castle_objects(
     if (castle_data_is_point_set(&castle->throne))
     {
         draw_white_rectangle(
-            origin_x + castle->throne.x,
-            baseline_y - castle->throne.y - 25,
-            30,
-            25
+            castle_screen_x(origin_x, castle->throne.x),
+            castle_screen_y(baseline_y, castle->throne.y) - 25 * CASTLE_DISPLAY_SCALE,
+            30 * CASTLE_DISPLAY_SCALE,
+            25 * CASTLE_DISPLAY_SCALE
         );
         draw_sprite(
-            origin_x + castle->throne.x,
-            baseline_y - castle->throne.y,
+            castle_screen_x(origin_x, castle->throne.x),
+            castle_screen_y(baseline_y, castle->throne.y),
             king_sprite,
             0,
             0
@@ -1014,8 +1567,8 @@ static void draw_castle_objects(
             continue;
         }
         draw_sprite(
-            origin_x + castle->cannons[index].x,
-            baseline_y - castle->cannons[index].y,
+            castle_screen_x(origin_x, castle->cannons[index].x),
+            castle_screen_y(baseline_y, castle->cannons[index].y),
             cannon_sprite,
             0,
             0
@@ -1130,10 +1683,10 @@ static short point_in_polygon(
     j = polygon->point_count - 1;
     for (i = 0; i < polygon->point_count; i++)
     {
-        vi_x = origin_x + polygon->points[i].x;
-        vi_y = baseline_y - polygon->points[i].y;
-        vj_x = origin_x + polygon->points[j].x;
-        vj_y = baseline_y - polygon->points[j].y;
+        vi_x = castle_screen_x(origin_x, polygon->points[i].x);
+        vi_y = castle_screen_y(baseline_y, polygon->points[i].y);
+        vj_x = castle_screen_x(origin_x, polygon->points[j].x);
+        vj_y = castle_screen_y(baseline_y, polygon->points[j].y);
 
         if (((vi_y > point_y) != (vj_y > point_y))
             && (point_x < (vj_x - vi_x) * (point_y - vi_y) / (vj_y - vi_y) + vi_x))
@@ -1250,10 +1803,10 @@ static short get_edge_hover_marker_rect(
     closest_point_on_segment(
         window_edge_hover_x[slot],
         window_edge_hover_y[slot],
-        origin_x + polygon->points[edge_start].x,
-        baseline_y - polygon->points[edge_start].y,
-        origin_x + polygon->points[edge_end].x,
-        baseline_y - polygon->points[edge_end].y,
+        castle_screen_x(origin_x, polygon->points[edge_start].x),
+        castle_screen_y(baseline_y, polygon->points[edge_start].y),
+        castle_screen_x(origin_x, polygon->points[edge_end].x),
+        castle_screen_y(baseline_y, polygon->points[edge_end].y),
         &closest_x,
         &closest_y
     );
@@ -1403,8 +1956,13 @@ static short find_edge_index_for_hover(
     }
 
     polygon = &castle->drawing[polygon_index].value.polygon;
-    origin_x = (long long)work_x + ((long long)work_width - castle->width) / 2;
-    baseline_y = (long long)work_y + (long long)work_height - 12;
+    origin_x = calculate_castle_origin_x(slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(
+        slot,
+        work_y,
+        work_height,
+        castle
+    );
 
     min_distance = LLONG_MAX;
     best_edge_index = -1;
@@ -1414,10 +1972,10 @@ static short find_edge_index_for_hover(
         size_t next_i = (i + 1) % polygon->point_count;
         CastleDataPoint p1 = polygon->points[i];
         CastleDataPoint p2 = polygon->points[next_i];
-        long long screen_x1 = origin_x + p1.x;
-        long long screen_y1 = baseline_y - p1.y;
-        long long screen_x2 = origin_x + p2.x;
-        long long screen_y2 = baseline_y - p2.y;
+        long long screen_x1 = castle_screen_x(origin_x, p1.x);
+        long long screen_y1 = castle_screen_y(baseline_y, p1.y);
+        long long screen_x2 = castle_screen_x(origin_x, p2.x);
+        long long screen_y2 = castle_screen_y(baseline_y, p2.y);
         long long dist_to_p1;
         long long dist_to_p2;
         long long closest_x;
@@ -1533,6 +2091,7 @@ static short insert_polygon_vertex(short slot, short edge_index, int new_x, int 
     free(polygon->points);
     polygon->points = new_points;
     polygon->point_count++;
+    update_castle_scroll_state(slot);
 
     /* Mark document as modified */
     window_modified[slot] = 1;
@@ -1596,9 +2155,10 @@ short document_window_handle_mouse_move(short x, short y)
                 : 0;
         if (castle)
         {
-            long long origin_x = (long long)work_area.g_x
-                + ((long long)work_area.g_w - castle->width) / 2;
-            long long baseline_y = (long long)work_area.g_y + work_area.g_h - 12;
+            long long origin_x = calculate_castle_origin_x(
+                index, work_area.g_x, work_area.g_w, castle);
+            long long baseline_y = calculate_castle_baseline_y(
+                index, work_area.g_y, work_area.g_h, castle);
 
             old_marker_visible = get_edge_hover_marker_rect(
                 index, castle, origin_x, baseline_y, &old_marker_rect);
@@ -1631,9 +2191,10 @@ short document_window_handle_mouse_move(short x, short y)
 
         if (castle)
         {
-            long long origin_x = (long long)work_area.g_x
-                + ((long long)work_area.g_w - castle->width) / 2;
-            long long baseline_y = (long long)work_area.g_y + work_area.g_h - 12;
+            long long origin_x = calculate_castle_origin_x(
+                index, work_area.g_x, work_area.g_w, castle);
+            long long baseline_y = calculate_castle_baseline_y(
+                index, work_area.g_y, work_area.g_h, castle);
 
             new_marker_visible = get_edge_hover_marker_rect(
                 index, castle, origin_x, baseline_y, &new_marker_rect);
@@ -1709,8 +2270,13 @@ static void handle_object_click(
     }
 
     castle = &window_documents[slot].castles[window_selected_castles[slot]];
-    origin_x = (long long)work_x + ((long long)work_width - castle->width) / 2;
-    baseline_y = (long long)work_y + work_height - 12;
+    origin_x = calculate_castle_origin_x(slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(
+        slot,
+        work_y,
+        work_height,
+        castle
+    );
     found = 0;
     inserted_vertex = 0;
 
@@ -1729,8 +2295,8 @@ static void handle_object_click(
             + edge_marker_rect.g_w / 2;
         long long marker_y = (long long)edge_marker_rect.g_y
             + edge_marker_rect.g_h / 2;
-        int new_x = (int)(marker_x - origin_x);
-        int new_y = (int)(baseline_y - marker_y);
+        int new_x = (int)castle_delta_from_screen(marker_x - origin_x);
+        int new_y = (int)castle_delta_from_screen(baseline_y - marker_y);
 
         if (!insert_polygon_vertex(
                 slot, window_edge_hover_index[slot], new_x, new_y))
@@ -1744,12 +2310,15 @@ static void handle_object_click(
     /* Check wind vane (drawn last, so check first for hit detection) */
     if (!found && castle_data_is_point_set(&castle->wind_vane))
     {
-        long long vane_x = origin_x + castle->wind_vane.x - WIND_VANE_CLEAR_WIDTH / 2;
-        long long vane_y = baseline_y - castle->wind_vane.y - WIND_VANE_CLEAR_HEIGHT;
+        long long vane_x = castle_screen_x(origin_x, castle->wind_vane.x)
+            - WIND_VANE_CLEAR_WIDTH * CASTLE_DISPLAY_SCALE / 2;
+        long long vane_y = castle_screen_y(baseline_y, castle->wind_vane.y)
+            - WIND_VANE_CLEAR_HEIGHT * CASTLE_DISPLAY_SCALE;
         if (point_in_rectangle(
             mouse_x, mouse_y,
             vane_x, vane_y,
-            WIND_VANE_CLEAR_WIDTH, WIND_VANE_CLEAR_HEIGHT
+            WIND_VANE_CLEAR_WIDTH * CASTLE_DISPLAY_SCALE,
+            WIND_VANE_CLEAR_HEIGHT * CASTLE_DISPLAY_SCALE
         ))
         {
             window_selected_object_type[slot] = CASTLE_OBJECT_WIND_VANE;
@@ -1761,13 +2330,16 @@ static void handle_object_click(
     /* Check cannonball storage area */
     if (!found && castle_data_is_point_set(&castle->cannonballs))
     {
-        long long storage_x = origin_x + castle->cannonballs.x;
-        long long storage_y = baseline_y - castle->cannonballs.y - castle->cannonball_storage.height + 1;
+        long long storage_x = castle_screen_x(origin_x, castle->cannonballs.x);
+        long long storage_y = castle_screen_y(
+            baseline_y,
+            castle->cannonballs.y + castle->cannonball_storage.height
+        ) + 1;
         if (point_in_rectangle(
             mouse_x, mouse_y,
             storage_x, storage_y,
-            castle->cannonball_storage.width + 1,
-            castle->cannonball_storage.height + 1
+            castle->cannonball_storage.width * CASTLE_DISPLAY_SCALE + 1,
+            castle->cannonball_storage.height * CASTLE_DISPLAY_SCALE + 1
         ))
         {
             window_selected_object_type[slot] = CASTLE_OBJECT_CANNONBALLS;
@@ -1779,13 +2351,16 @@ static void handle_object_click(
     /* Check powder storage area */
     if (!found && castle_data_is_point_set(&castle->powder))
     {
-        long long storage_x = origin_x + castle->powder.x;
-        long long storage_y = baseline_y - castle->powder.y - castle->powder_storage.height + 1;
+        long long storage_x = castle_screen_x(origin_x, castle->powder.x);
+        long long storage_y = castle_screen_y(
+            baseline_y,
+            castle->powder.y + castle->powder_storage.height
+        ) + 1;
         if (point_in_rectangle(
             mouse_x, mouse_y,
             storage_x, storage_y,
-            castle->powder_storage.width + 1,
-            castle->powder_storage.height + 1
+            castle->powder_storage.width * CASTLE_DISPLAY_SCALE + 1,
+            castle->powder_storage.height * CASTLE_DISPLAY_SCALE + 1
         ))
         {
             window_selected_object_type[slot] = CASTLE_OBJECT_POWDER;
@@ -1797,13 +2372,16 @@ static void handle_object_click(
     /* Check money storage area */
     if (!found && castle_data_is_point_set(&castle->money))
     {
-        long long storage_x = origin_x + castle->money.x;
-        long long storage_y = baseline_y - castle->money.y - castle->money_storage.height + 1;
+        long long storage_x = castle_screen_x(origin_x, castle->money.x);
+        long long storage_y = castle_screen_y(
+            baseline_y,
+            castle->money.y + castle->money_storage.height
+        ) + 1;
         if (point_in_rectangle(
             mouse_x, mouse_y,
             storage_x, storage_y,
-            castle->money_storage.width + 1,
-            castle->money_storage.height + 1
+            castle->money_storage.width * CASTLE_DISPLAY_SCALE + 1,
+            castle->money_storage.height * CASTLE_DISPLAY_SCALE + 1
         ))
         {
             window_selected_object_type[slot] = CASTLE_OBJECT_MONEY;
@@ -1820,9 +2398,12 @@ static void handle_object_click(
             if (castle_data_is_point_set(&castle->cannons[index]))
             {
                 /* Cannon coordinate is the lower-left corner of the sprite */
-                long long cannon_x = origin_x + castle->cannons[index].x;
-                long long cannon_y = baseline_y - castle->cannons[index].y - 19;
-                if (point_in_rectangle(mouse_x, mouse_y, cannon_x, cannon_y, 20, 20))
+                long long cannon_x = castle_screen_x(origin_x, castle->cannons[index].x);
+                long long cannon_y = castle_screen_y(baseline_y, castle->cannons[index].y)
+                    - 19 * CASTLE_DISPLAY_SCALE;
+                if (point_in_rectangle(
+                    mouse_x, mouse_y, cannon_x, cannon_y,
+                    20 * CASTLE_DISPLAY_SCALE, 20 * CASTLE_DISPLAY_SCALE))
                 {
                     window_selected_object_type[slot] = CASTLE_OBJECT_CANNON;
                     window_selected_object_index[slot] = index;
@@ -1836,9 +2417,12 @@ static void handle_object_click(
     /* Check throne (king) */
     if (!found && castle_data_is_point_set(&castle->throne))
     {
-        long long throne_x = origin_x + castle->throne.x;
-        long long throne_y = baseline_y - castle->throne.y - 25;
-        if (point_in_rectangle(mouse_x, mouse_y, throne_x, throne_y, 30, 25))
+        long long throne_x = castle_screen_x(origin_x, castle->throne.x);
+        long long throne_y = castle_screen_y(baseline_y, castle->throne.y)
+            - 25 * CASTLE_DISPLAY_SCALE;
+        if (point_in_rectangle(
+            mouse_x, mouse_y, throne_x, throne_y,
+            30 * CASTLE_DISPLAY_SCALE, 25 * CASTLE_DISPLAY_SCALE))
         {
             window_selected_object_type[slot] = CASTLE_OBJECT_THRONE;
             window_selected_object_index[slot] = 0;
@@ -1889,8 +2473,8 @@ static void handle_object_click(
             /* First check if clicking on a vertex marker */
             for (i = 0; i < polygon->point_count; i++)
             {
-                long long screen_x = origin_x + polygon->points[i].x;
-                long long screen_y = baseline_y - polygon->points[i].y;
+                long long screen_x = castle_screen_x(origin_x, polygon->points[i].x);
+                long long screen_y = castle_screen_y(baseline_y, polygon->points[i].y);
 
                 if (point_in_rectangle(
                     mouse_x, mouse_y,
@@ -1915,8 +2499,8 @@ static void handle_object_click(
                 if (edge_index >= 0)
                 {
                     /* Convert screen coordinates to castle coordinates */
-                    int new_x = (int)(mouse_x - origin_x);
-                    int new_y = (int)(baseline_y - mouse_y);
+                    int new_x = (int)castle_delta_from_screen(mouse_x - origin_x);
+                    int new_y = (int)castle_delta_from_screen(baseline_y - mouse_y);
 
                     /* Insert the new vertex */
                     if (insert_polygon_vertex(slot, edge_index, new_x, new_y))
@@ -1951,6 +2535,8 @@ static void handle_object_click(
         window_dragging[slot] = 1;
         window_drag_start_x[slot] = mouse_x;
         window_drag_start_y[slot] = mouse_y;
+        window_drag_start_origin_x[slot] = origin_x;
+        window_drag_start_baseline_y[slot] = baseline_y;
 
         /* Reset vertex index if not dragging a vertex */
         if (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
@@ -2083,13 +2669,52 @@ static void handle_object_click(
                     break;
                 }
 
-                /* Update object position if mouse moved */
-                if (current_mouse_x != mouse_x || current_mouse_y != mouse_y)
+                /* Keep the complete dragged object inside the work area. */
                 {
-                    update_object_position(slot, current_mouse_x, current_mouse_y, work_x, work_y, work_width, work_height);
+                    short position_updated = 0;
+                    short scrolled;
+
+                    if (current_mouse_x != mouse_x
+                        || current_mouse_y != mouse_y)
+                    {
+                        position_updated = update_object_position(
+                            slot,
+                            current_mouse_x,
+                            current_mouse_y,
+                            work_x,
+                            work_y,
+                            work_width,
+                            work_height
+                        );
+                    }
+
+                    scrolled = auto_scroll_dragged_castle(
+                            slot,
+                            current_mouse_x,
+                            current_mouse_y,
+                            work_x,
+                            work_y,
+                            work_width,
+                            work_height);
+                    if (scrolled)
+                    {
+                        position_updated = update_object_position(
+                            slot,
+                            current_mouse_x,
+                            current_mouse_y,
+                            work_x,
+                            work_y,
+                            work_width,
+                            work_height
+                        );
+                    }
+
                     mouse_x = current_mouse_x;
                     mouse_y = current_mouse_y;
-                    object_moved = 1;
+                    if (position_updated || scrolled)
+                    {
+                        object_moved = 1;
+                    }
                 }
 
                 /* Small delay to prevent excessive CPU usage */
@@ -2152,10 +2777,11 @@ static void draw_selection_highlight(
         case CASTLE_OBJECT_THRONE:
             if (castle_data_is_point_set(&castle->throne))
             {
-                rect_x = origin_x + castle->throne.x - 2;
-                rect_y = baseline_y - castle->throne.y - 27;
-                rect_width = 34;
-                rect_height = 29;
+                rect_x = castle_screen_x(origin_x, castle->throne.x);
+                rect_y = castle_screen_y(baseline_y, castle->throne.y)
+                    - 25 * CASTLE_DISPLAY_SCALE;
+                rect_width = 30 * CASTLE_DISPLAY_SCALE;
+                rect_height = 25 * CASTLE_DISPLAY_SCALE;
                 should_draw = 1;
             }
             break;
@@ -2165,11 +2791,11 @@ static void draw_selection_highlight(
             if (index < castle->cannon_count
                 && castle_data_is_point_set(&castle->cannons[index]))
             {
-                /* Cannon coordinate is the lower-left corner of the sprite */
-                rect_x = origin_x + castle->cannons[index].x;
-                rect_y = baseline_y - castle->cannons[index].y - 19;
-                rect_width = 20;
-                rect_height = 20;
+                rect_x = castle_screen_x(origin_x, castle->cannons[index].x);
+                rect_y = castle_screen_y(baseline_y, castle->cannons[index].y)
+                    - 11 * CASTLE_DISPLAY_SCALE;
+                rect_width = 19 * CASTLE_DISPLAY_SCALE + 1;
+                rect_height = 11 * CASTLE_DISPLAY_SCALE + 1;
                 should_draw = 1;
             }
             break;
@@ -2177,10 +2803,12 @@ static void draw_selection_highlight(
         case CASTLE_OBJECT_WIND_VANE:
             if (castle_data_is_point_set(&castle->wind_vane))
             {
-                rect_x = origin_x + castle->wind_vane.x - WIND_VANE_CLEAR_WIDTH / 2 - 2;
-                rect_y = baseline_y - castle->wind_vane.y - WIND_VANE_CLEAR_HEIGHT - 2;
-                rect_width = WIND_VANE_CLEAR_WIDTH + 4;
-                rect_height = WIND_VANE_CLEAR_HEIGHT + 4;
+                rect_x = castle_screen_x(origin_x, castle->wind_vane.x)
+                    - WIND_VANE_CLEAR_WIDTH * CASTLE_DISPLAY_SCALE / 2;
+                rect_y = castle_screen_y(baseline_y, castle->wind_vane.y)
+                    - WIND_VANE_CLEAR_HEIGHT * CASTLE_DISPLAY_SCALE;
+                rect_width = WIND_VANE_CLEAR_WIDTH * CASTLE_DISPLAY_SCALE;
+                rect_height = WIND_VANE_CLEAR_HEIGHT * CASTLE_DISPLAY_SCALE;
                 should_draw = 1;
             }
             break;
@@ -2188,10 +2816,13 @@ static void draw_selection_highlight(
         case CASTLE_OBJECT_MONEY:
             if (castle_data_is_point_set(&castle->money))
             {
-                rect_x = origin_x + castle->money.x - 2;
-                rect_y = baseline_y - castle->money.y - castle->money_storage.height - 1;
-                rect_width = castle->money_storage.width + 5;
-                rect_height = castle->money_storage.height + 5;
+                rect_x = castle_screen_x(origin_x, castle->money.x);
+                rect_y = castle_screen_y(
+                    baseline_y,
+                    castle->money.y + castle->money_storage.height
+                ) + 1;
+                rect_width = castle->money_storage.width * CASTLE_DISPLAY_SCALE + 1;
+                rect_height = castle->money_storage.height * CASTLE_DISPLAY_SCALE + 1;
                 should_draw = 1;
             }
             break;
@@ -2199,10 +2830,13 @@ static void draw_selection_highlight(
         case CASTLE_OBJECT_POWDER:
             if (castle_data_is_point_set(&castle->powder))
             {
-                rect_x = origin_x + castle->powder.x - 2;
-                rect_y = baseline_y - castle->powder.y - castle->powder_storage.height - 1;
-                rect_width = castle->powder_storage.width + 5;
-                rect_height = castle->powder_storage.height + 5;
+                rect_x = castle_screen_x(origin_x, castle->powder.x);
+                rect_y = castle_screen_y(
+                    baseline_y,
+                    castle->powder.y + castle->powder_storage.height
+                ) + 1;
+                rect_width = castle->powder_storage.width * CASTLE_DISPLAY_SCALE + 1;
+                rect_height = castle->powder_storage.height * CASTLE_DISPLAY_SCALE + 1;
                 should_draw = 1;
             }
             break;
@@ -2210,10 +2844,15 @@ static void draw_selection_highlight(
         case CASTLE_OBJECT_CANNONBALLS:
             if (castle_data_is_point_set(&castle->cannonballs))
             {
-                rect_x = origin_x + castle->cannonballs.x - 2;
-                rect_y = baseline_y - castle->cannonballs.y - castle->cannonball_storage.height - 1;
-                rect_width = castle->cannonball_storage.width + 5;
-                rect_height = castle->cannonball_storage.height + 5;
+                rect_x = castle_screen_x(origin_x, castle->cannonballs.x);
+                rect_y = castle_screen_y(
+                    baseline_y,
+                    castle->cannonballs.y + castle->cannonball_storage.height
+                ) + 1;
+                rect_width = castle->cannonball_storage.width
+                    * CASTLE_DISPLAY_SCALE + 1;
+                rect_height = castle->cannonball_storage.height
+                    * CASTLE_DISPLAY_SCALE + 1;
                 should_draw = 1;
             }
             break;
@@ -2235,8 +2874,8 @@ static void draw_selection_highlight(
                 vsf_color(vdi_handle, 1);
                 for (i = 0; i < polygon->point_count; i++)
                 {
-                    long long screen_x = origin_x + polygon->points[i].x;
-                    long long screen_y = baseline_y - polygon->points[i].y;
+                    long long screen_x = castle_screen_x(origin_x, polygon->points[i].x);
+                    long long screen_y = castle_screen_y(baseline_y, polygon->points[i].y);
                     short marker_rect[4];
 
                     if (screen_x < SHRT_MIN || screen_x > SHRT_MAX
@@ -2277,6 +2916,11 @@ static void draw_selection_highlight(
     /* Draw the highlight rectangle for non-polygon objects */
     if (should_draw)
     {
+        rect_x -= SELECTION_FRAME_PADDING;
+        rect_y -= SELECTION_FRAME_PADDING;
+        rect_width += 2 * SELECTION_FRAME_PADDING;
+        rect_height += 2 * SELECTION_FRAME_PADDING;
+
         /* Clamp to short range for VDI */
         if (rect_x < SHRT_MIN || rect_x > SHRT_MAX
             || rect_y < SHRT_MIN || rect_y > SHRT_MAX
@@ -2354,9 +2998,20 @@ static short update_object_position(
 
     castle = &window_documents[slot].castles[window_selected_castles[slot]];
 
-    /* Calculate delta from drag start position */
-    delta_x = mouse_x - window_drag_start_x[slot];
-    delta_y = -(mouse_y - window_drag_start_y[slot]); /* Invert Y for castle coordinates */
+    /*
+     * Include origin changes from scrolling and changing castle bounds so the
+     * dragged point remains under the pointer.
+     */
+    delta_x = castle_delta_from_screen(
+        mouse_x - window_drag_start_x[slot]
+        + window_drag_start_origin_x[slot]
+        - calculate_castle_origin_x(slot, work_x, work_width, castle)
+    );
+    delta_y = castle_delta_from_screen(
+        calculate_castle_baseline_y(slot, work_y, work_height, castle)
+        - window_drag_start_baseline_y[slot]
+        - (mouse_y - window_drag_start_y[slot])
+    );
 
     updated = 0;
 
@@ -2460,6 +3115,7 @@ static short update_object_position(
 
     if (updated)
     {
+        update_castle_scroll_state(slot);
         /* Redraw the window to show the updated position */
         GRECT redraw_area;
         redraw_area.g_x = work_x;
@@ -2473,7 +3129,7 @@ static short update_object_position(
 }
 
 /**
- * Draws a castle's ordered VDI drawing commands at one-to-one scale.
+ * Draws a castle's ordered VDI drawing commands at the fixed display scale.
  *
  * @param castle Castle geometry to draw.
  * @param work_x Work-area left coordinate.
@@ -2482,6 +3138,7 @@ static short update_object_position(
  * @param work_height Work-area height.
  */
 static void draw_castle(
+    short slot,
     const CastleDataCastle *castle,
     short work_x,
     short work_y,
@@ -2505,9 +3162,13 @@ static void draw_castle(
         return;
     }
 
-    origin_x = (long long)work_x
-        + ((long long)work_width - castle->width) / 2;
-    baseline_y = (long long)work_y + work_height - 12;
+    origin_x = calculate_castle_origin_x(slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(
+        slot,
+        work_y,
+        work_height,
+        castle
+    );
     fill_mode = 1;
     vswr_mode(vdi_handle, MD_ERASE);
     vsf_color(vdi_handle, 1);
@@ -2562,10 +3223,14 @@ static void draw_castle(
         }
         for (point_index = 0; point_index < point_count; point_index++)
         {
-            screen_x = origin_x
-                + drawing->value.polygon.points[point_index].x;
-            screen_y = baseline_y
-                - drawing->value.polygon.points[point_index].y;
+            screen_x = castle_screen_x(
+                origin_x,
+                drawing->value.polygon.points[point_index].x
+            );
+            screen_y = castle_screen_y(
+                baseline_y,
+                drawing->value.polygon.points[point_index].y
+            );
             if (screen_x < SHRT_MIN || screen_x > SHRT_MAX
                 || screen_y < SHRT_MIN || screen_y > SHRT_MAX)
             {
@@ -2687,11 +3352,20 @@ static void redraw_window(short handle, const GRECT *redraw_area)
                         castle = &window_documents[slot].castles[
                             window_selected_castles[slot]
                         ];
-                        castle_origin_x = (long long)work_x
-                            + ((long long)work_width - castle->width) / 2;
-                        castle_baseline_y = (long long)work_y
-                            + work_height - 12;
+                        castle_origin_x = calculate_castle_origin_x(
+                            slot,
+                            work_x,
+                            work_width,
+                            castle
+                        );
+                        castle_baseline_y = calculate_castle_baseline_y(
+                            slot,
+                            work_y,
+                            work_height,
+                            castle
+                        );
                         draw_castle(
+                            slot,
                             castle,
                             work_x,
                             work_y,
@@ -3064,7 +3738,9 @@ static short create_document_window(
     }
 
     handle = wind_create(
-        NAME | CLOSER | FULLER | MOVER | SIZER,
+        NAME | CLOSER | FULLER | MOVER | SIZER
+            | UPARROW | DNARROW | VSLIDE
+            | LFARROW | RTARROW | HSLIDE,
         desktop_x,
         desktop_y,
         desktop_width,
@@ -3099,6 +3775,8 @@ static short create_document_window(
 
     window_handles[slot] = handle;
     active_document_handle = handle;
+    window_scroll_x[slot] = 0;
+    window_scroll_y[slot] = 0;
     if (document)
     {
         window_documents[slot] = *document;
@@ -3124,6 +3802,7 @@ static short create_document_window(
     window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
     window_selected_object_index[slot] = 0;
     window_edge_hover_index[slot] = -1;
+    update_castle_scroll_state(slot);
     app_logger_write("Document window created.");
     return 1;
 }
@@ -3361,8 +4040,11 @@ short document_window_navigate_castles(DocumentCastleNavigation direction)
     }
 
     window_selected_castles[slot] = selected_castle;
+    window_scroll_x[slot] = 0;
+    window_scroll_y[slot] = 0;
     window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
     window_selected_object_index[slot] = 0;
+    update_castle_scroll_state(slot);
     redraw_area.g_x = work_x;
     redraw_area.g_y = work_y;
     redraw_area.g_w = work_width;
@@ -3568,6 +4250,7 @@ short document_window_add_throne(void)
     /* Set throne at position (0, 0) */
     castle->throne.x = 0;
     castle->throne.y = 0;
+    update_castle_scroll_state(slot);
 
     /* Mark document as modified */
     window_modified[slot] = 1;
@@ -3640,6 +4323,7 @@ short document_window_add_wind_vane(void)
     /* Set wind vane at position (0, 0) */
     castle->wind_vane.x = 0;
     castle->wind_vane.y = 0;
+    update_castle_scroll_state(slot);
 
     /* Mark document as modified */
     window_modified[slot] = 1;
@@ -3719,6 +4403,7 @@ short document_window_add_cannon(void)
             castle->cannons[index].x = 0;
             castle->cannons[index].y = 0;
             castle->cannon_count++;
+            update_castle_scroll_state(slot);
 
             /* Mark document as modified */
             window_modified[slot] = 1;
@@ -3924,6 +4609,7 @@ short document_window_remove_selected_object(void)
     {
         window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
         window_selected_object_index[slot] = 0;
+        update_castle_scroll_state(slot);
         window_modified[slot] = 1;
         app_logger_write("Selected object removed from castle.");
 
@@ -4162,6 +4848,9 @@ short document_window_remove_castle(void)
     {
         window_selected_castles[slot] = window_documents[slot].castle_count - 1;
     }
+    window_scroll_x[slot] = 0;
+    window_scroll_y[slot] = 0;
+    update_castle_scroll_state(slot);
 
     if (!format_castle_title(
         slot,
@@ -4247,6 +4936,9 @@ short document_window_add_castle(void)
     }
 
     window_selected_castles[slot] = insert_index;
+    window_scroll_x[slot] = 0;
+    window_scroll_y[slot] = 0;
+    update_castle_scroll_state(slot);
     window_modified[slot] = 1;
 
     if (!format_castle_title(
@@ -4288,6 +4980,28 @@ short document_window_add_castle(void)
     return 1;
 }
 
+/** Redraws a document's complete current work area. */
+static short redraw_document_work_area(short slot)
+{
+    GRECT redraw_area;
+
+    if (!wind_get(
+        window_handles[slot],
+        WF_WORKXYWH,
+        &redraw_area.g_x,
+        &redraw_area.g_y,
+        &redraw_area.g_w,
+        &redraw_area.g_h
+    ))
+    {
+        app_logger_write("Unable to get document work area for redraw.");
+        return 0;
+    }
+
+    redraw_window(window_handles[slot], &redraw_area);
+    return 1;
+}
+
 /**
  * Handles window-related messages from the AES event loop.
  *
@@ -4307,6 +5021,173 @@ void document_window_handle_message(const short message[8])
 
     switch (message[0])
     {
+        case WM_ARROWED:
+        {
+            short work_x;
+            short work_y;
+            short work_width;
+            short work_height;
+            const CastleDataCastle *castle;
+            long long max_x;
+            long long max_y;
+            long long step_x;
+            long long step_y;
+
+            if (!wind_get(
+                window_handles[slot],
+                WF_WORKXYWH,
+                &work_x,
+                &work_y,
+                &work_width,
+                &work_height
+            )
+                || !window_has_castle_document[slot]
+                || window_documents[slot].castle_count == 0)
+            {
+                break;
+            }
+            castle = &window_documents[slot].castles[
+                window_selected_castles[slot]
+            ];
+            max_x = castle_content_width(castle);
+            max_x = max_x > work_width ? max_x - work_width : 0;
+            max_y = castle_content_height(castle);
+            max_y = max_y > work_height ? max_y - work_height : 0;
+            step_x = CASTLE_DISPLAY_SCALE * 4;
+            step_y = CASTLE_DISPLAY_SCALE * 4;
+
+            switch (message[4])
+            {
+                case WA_UPPAGE:
+                    window_scroll_y[slot] -= work_height;
+                    break;
+                case WA_DNPAGE:
+                    window_scroll_y[slot] += work_height;
+                    break;
+                case WA_UPLINE:
+                    window_scroll_y[slot] -= step_y;
+                    break;
+                case WA_DNLINE:
+                    window_scroll_y[slot] += step_y;
+                    break;
+                case WA_LFPAGE:
+                    window_scroll_x[slot] -= work_width;
+                    break;
+                case WA_RTPAGE:
+                    window_scroll_x[slot] += work_width;
+                    break;
+                case WA_LFLINE:
+                    window_scroll_x[slot] -= step_x;
+                    break;
+                case WA_RTLINE:
+                    window_scroll_x[slot] += step_x;
+                    break;
+            }
+            if (window_scroll_x[slot] < 0)
+            {
+                window_scroll_x[slot] = 0;
+            }
+            if (window_scroll_x[slot] > max_x)
+            {
+                window_scroll_x[slot] = max_x;
+            }
+            if (window_scroll_y[slot] < 0)
+            {
+                window_scroll_y[slot] = 0;
+            }
+            if (window_scroll_y[slot] > max_y)
+            {
+                window_scroll_y[slot] = max_y;
+            }
+            update_castle_scroll_state(slot);
+            redraw_area.g_x = work_x;
+            redraw_area.g_y = work_y;
+            redraw_area.g_w = work_width;
+            redraw_area.g_h = work_height;
+            redraw_window(window_handles[slot], &redraw_area);
+            break;
+        }
+
+        case WM_HSLID:
+        {
+            short work_width;
+            short work_height;
+            short work_x;
+            short work_y;
+            const CastleDataCastle *castle;
+            long long max_x;
+
+            if (message[4] < 0 || message[4] > 1000
+                || !wind_get(
+                    window_handles[slot],
+                    WF_WORKXYWH,
+                    &work_x,
+                    &work_y,
+                    &work_width,
+                    &work_height
+                )
+                || !window_has_castle_document[slot]
+                || window_documents[slot].castle_count == 0)
+            {
+                break;
+            }
+            castle = &window_documents[slot].castles[
+                window_selected_castles[slot]
+            ];
+            max_x = castle_content_width(castle);
+            max_x = max_x > work_width ? max_x - work_width : 0;
+            window_scroll_x[slot] = max_x > 0
+                ? (long long)message[4] * max_x / 1000
+                : 0;
+            update_castle_scroll_state(slot);
+            redraw_area.g_x = work_x;
+            redraw_area.g_y = work_y;
+            redraw_area.g_w = work_width;
+            redraw_area.g_h = work_height;
+            redraw_window(window_handles[slot], &redraw_area);
+            break;
+        }
+
+        case WM_VSLID:
+        {
+            short work_width;
+            short work_height;
+            short work_x;
+            short work_y;
+            const CastleDataCastle *castle;
+            long long max_y;
+
+            if (message[4] < 0 || message[4] > 1000
+                || !wind_get(
+                    window_handles[slot],
+                    WF_WORKXYWH,
+                    &work_x,
+                    &work_y,
+                    &work_width,
+                    &work_height
+                )
+                || !window_has_castle_document[slot]
+                || window_documents[slot].castle_count == 0)
+            {
+                break;
+            }
+            castle = &window_documents[slot].castles[
+                window_selected_castles[slot]
+            ];
+            max_y = castle_content_height(castle);
+            max_y = max_y > work_height ? max_y - work_height : 0;
+            window_scroll_y[slot] = max_y > 0
+                ? (long long)message[4] * max_y / 1000
+                : 0;
+            update_castle_scroll_state(slot);
+            redraw_area.g_x = work_x;
+            redraw_area.g_y = work_y;
+            redraw_area.g_w = work_width;
+            redraw_area.g_h = work_height;
+            redraw_window(window_handles[slot], &redraw_area);
+            break;
+        }
+
         case WM_REDRAW:
             redraw_area.g_x = message[4];
             redraw_area.g_y = message[5];
@@ -4341,6 +5222,8 @@ void document_window_handle_message(const short message[8])
                 else
                 {
                     window_maximized[slot] = 0;
+                    update_castle_scroll_state(slot);
+                    redraw_document_work_area(slot);
                     app_logger_write("Document window restored.");
                 }
             }
@@ -4370,6 +5253,8 @@ void document_window_handle_message(const short message[8])
                 {
                     restore_bounds[slot] = current_bounds;
                     window_maximized[slot] = 1;
+                    update_castle_scroll_state(slot);
+                    redraw_document_work_area(slot);
                     app_logger_write("Document window maximized.");
                 }
             }
@@ -4377,14 +5262,18 @@ void document_window_handle_message(const short message[8])
 
         case WM_SIZED:
         case WM_MOVED:
+        {
+            short bounds_updated;
+
             requested_bounds.g_x = message[4];
             requested_bounds.g_y = message[5];
             requested_bounds.g_w = message[6];
             requested_bounds.g_h = message[7];
-            if (set_window_bounds(
+            bounds_updated = set_window_bounds(
                 window_handles[slot],
                 &requested_bounds
-            ) && !window_maximized[slot])
+            );
+            if (bounds_updated && !window_maximized[slot])
             {
                 restore_bounds[slot].g_x = message[4];
                 restore_bounds[slot].g_y = message[5];
@@ -4396,7 +5285,13 @@ void document_window_handle_message(const short message[8])
                         : "Document window moved."
                 );
             }
+            if (bounds_updated && message[0] == WM_SIZED)
+            {
+                update_castle_scroll_state(slot);
+                redraw_document_work_area(slot);
+            }
             break;
+        }
     }
 }
 
