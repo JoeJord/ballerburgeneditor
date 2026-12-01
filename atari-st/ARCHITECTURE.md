@@ -19,6 +19,8 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/ui/menu.h` | Declares the menu action contract and menu state update functions used by the application event loop. |
 | `src/ui/toolbar.c` | Displays the fixed toolbar below the menu using its RSC free images, and maps clicks to application actions. |
 | `src/ui/toolbar.h` | Declares toolbar lifecycle, input, and layout functions. |
+| `src/ui/util/ui_utils.c` | Provides shared UI utility functions, including nested GEM screen-update locks and mouse-cursor visibility coordination. |
+| `src/ui/util/ui_utils.h` | Documents and declares shared UI utility functions. |
 | `src/ui/about_dialog.c` | Retrieves and displays the `DLG_ABOUT` dialog tree. |
 | `src/ui/about_dialog.h` | Declares the About dialog entry point. |
 | `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, and implements drag-and-drop for moving castle objects including polygons. |
@@ -128,6 +130,15 @@ window and stops at the first and last castle; blank documents and documents
 without additional castles are unchanged.
 The toolbar window is 22 pixels high, leaving a one-pixel margin above and
 below each button area.
+
+Application-owned screen drawing uses `screen_update_begin()` and
+`screen_update_end()`: the outer scope acquires/releases `wind_update()` and
+hides/restores the cursor through `graf_mouse()`. Nested scopes do not toggle
+the cursor prematurely. The cursor hide scope can also span a drag gesture
+while each individual redraw holds the AES update lock only for its drawing
+work. This prevents GEM from restoring a cursor background captured before a
+window or document redraw changed the pixels underneath it. AES-managed form
+interaction and its own redraw processing remain under AES control.
 
 Selecting File > Open invokes `fsel_exinput()` with a `*.DAT` filter, starting
 in the current drive and directory. Its title comes from resource string

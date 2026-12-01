@@ -12,6 +12,7 @@
 #include "castle_data.h"
 #include "document_window.h"
 #include "file_open.h"
+#include "util/ui_utils.h"
 #include "toolbar.h"
 
 /** AES has seven application window handles; one is used by the toolbar. */
@@ -219,6 +220,9 @@ static short update_object_position(
     short work_width,
     short work_height
 );
+static short set_window_title(short handle, const char *title);
+static short set_window_bounds(short handle, const GRECT *bounds);
+static short set_window_top(short handle);
 static void closest_point_on_segment(
     long long query_x,
     long long query_y,
@@ -410,6 +414,71 @@ static short open_virtual_workstation(void)
     vsl_color(vdi_handle, 1);
     vsl_type(vdi_handle, 1);
     return 1;
+}
+
+/**
+ * Updates a window title without leaving the mouse's saved background stale.
+ *
+ * @param handle AES window handle.
+ * @param title New window title.
+ * @return Non-zero if the title was updated.
+ */
+static short set_window_title(short handle, const char *title)
+{
+    short result;
+
+    if (!screen_update_begin())
+    {
+        app_logger_write("Unable to lock screen updates for a window title.");
+        return 0;
+    }
+
+    result = wind_set_str(handle, WF_NAME, title);
+    screen_update_end();
+    return result;
+}
+
+/**
+ * Changes a window's screen bounds under the shared GEM update lock.
+ *
+ * @param handle AES window handle.
+ * @param bounds New window bounds.
+ * @return Non-zero if the bounds were updated.
+ */
+static short set_window_bounds(short handle, const GRECT *bounds)
+{
+    short result;
+
+    if (!screen_update_begin())
+    {
+        app_logger_write("Unable to lock screen updates for window geometry.");
+        return 0;
+    }
+
+    result = wind_set_grect(handle, WF_CURRXYWH, bounds);
+    screen_update_end();
+    return result;
+}
+
+/**
+ * Raises a window under the shared GEM update lock.
+ *
+ * @param handle AES window handle.
+ * @return Non-zero if the window was raised.
+ */
+static short set_window_top(short handle)
+{
+    short result;
+
+    if (!screen_update_begin())
+    {
+        app_logger_write("Unable to lock screen updates to raise a window.");
+        return 0;
+    }
+
+    result = wind_set(handle, WF_TOP, 0, 0, 0, 0);
+    screen_update_end();
+    return result;
 }
 
 /**
@@ -1973,7 +2042,9 @@ static void handle_object_click(
             short current_mouse_y;
             short current_button;
             short current_key_state;
+            short object_moved = 0;
 
+            screen_cursor_hide();
             while (window_dragging[slot])
             {
                 /* Get current mouse state */
@@ -1991,20 +2062,23 @@ static void handle_object_click(
                         window_drag_original_polygon[slot] = NULL;
                         window_drag_polygon_point_count[slot] = 0;
                     }
-                    /* Mark document as modified when drag ends */
-                    window_modified[slot] = 1;
-                    /* Update window title to show modification */
+                    /* Mark document as modified only if object was actually moved */
+                    if (object_moved)
                     {
-                        char title_buffer[CASTLE_TITLE_BUFFER_SIZE];
-                        format_castle_title(
-                            slot,
-                            window_file_names[slot],
-                            window_selected_castles[slot] + 1,
-                            window_documents[slot].castle_count,
-                            title_buffer,
-                            CASTLE_TITLE_BUFFER_SIZE
-                        );
-                        wind_set_str(window_handles[slot], WF_NAME, title_buffer);
+                        window_modified[slot] = 1;
+                        /* Update window title to show modification */
+                        {
+                            char title_buffer[CASTLE_TITLE_BUFFER_SIZE];
+                            format_castle_title(
+                                slot,
+                                window_file_names[slot],
+                                window_selected_castles[slot] + 1,
+                                window_documents[slot].castle_count,
+                                title_buffer,
+                                CASTLE_TITLE_BUFFER_SIZE
+                            );
+                            set_window_title(window_handles[slot], title_buffer);
+                        }
                     }
                     break;
                 }
@@ -2015,11 +2089,13 @@ static void handle_object_click(
                     update_object_position(slot, current_mouse_x, current_mouse_y, work_x, work_y, work_width, work_height);
                     mouse_x = current_mouse_x;
                     mouse_y = current_mouse_y;
+                    object_moved = 1;
                 }
 
                 /* Small delay to prevent excessive CPU usage */
                 evnt_timer(50);
             }
+            screen_cursor_show();
         }
     }
 
@@ -2553,8 +2629,9 @@ static void redraw_window(short handle, const GRECT *redraw_area)
 
     slot = find_window_slot(handle);
 
-    if (!wind_update(BEG_UPDATE))
+    if (!screen_update_begin())
     {
+        app_logger_write("Document redraw could not lock screen updates.");
         return;
     }
 
@@ -2651,7 +2728,7 @@ static void redraw_window(short handle, const GRECT *redraw_area)
         vs_clip_off(vdi_handle);
     }
 
-    wind_update(END_UPDATE);
+    screen_update_end();
 }
 
 /**
@@ -2818,16 +2895,24 @@ static short close_window(short slot)
     short handle;
 
     handle = window_handles[slot];
+    if (!screen_update_begin())
+    {
+        app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_CLOSE_FAILED);
+        return 0;
+    }
     if (!wind_close(handle))
     {
+        screen_update_end();
         app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_CLOSE_FAILED);
         return 0;
     }
     if (!wind_delete(handle))
     {
+        screen_update_end();
         app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_DELETE_FAILED);
         return 0;
     }
+    screen_update_end();
 
     window_handles[slot] = 0;
     window_titles[slot][0] = '\0';
@@ -2997,12 +3082,20 @@ static short create_document_window(
         app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_TITLE_FAILED);
         return 0;
     }
-    if (!wind_open(handle, x, y, width, height))
+    if (!screen_update_begin())
     {
         wind_delete(handle);
         app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_OPEN_FAILED);
         return 0;
     }
+    if (!wind_open(handle, x, y, width, height))
+    {
+        screen_update_end();
+        wind_delete(handle);
+        app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_OPEN_FAILED);
+        return 0;
+    }
+    screen_update_end();
 
     window_handles[slot] = handle;
     active_document_handle = handle;
@@ -3261,7 +3354,7 @@ short document_window_navigate_castles(DocumentCastleNavigation direction)
         app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_TITLE_MISSING);
         return 0;
     }
-    if (!wind_set_str(active_handle, WF_NAME, window_titles[slot]))
+    if (!set_window_title(active_handle, window_titles[slot]))
     {
         app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_TITLE_FAILED);
         return 0;
@@ -3490,7 +3583,7 @@ short document_window_add_throne(void)
             title_buffer,
             CASTLE_TITLE_BUFFER_SIZE
         );
-        wind_set_str(window_handles[slot], WF_NAME, title_buffer);
+        set_window_title(window_handles[slot], title_buffer);
     }
 
     /* Redraw the window */
@@ -3562,7 +3655,7 @@ short document_window_add_wind_vane(void)
             title_buffer,
             CASTLE_TITLE_BUFFER_SIZE
         );
-        wind_set_str(window_handles[slot], WF_NAME, title_buffer);
+        set_window_title(window_handles[slot], title_buffer);
     }
 
     /* Redraw the window */
@@ -3641,7 +3734,7 @@ short document_window_add_cannon(void)
                     title_buffer,
                     CASTLE_TITLE_BUFFER_SIZE
                 );
-                wind_set_str(window_handles[slot], WF_NAME, title_buffer);
+                set_window_title(window_handles[slot], title_buffer);
             }
 
             /* Redraw the window */
@@ -3851,7 +3944,7 @@ short document_window_remove_selected_object(void)
             window_titles[slot],
             CASTLE_TITLE_BUFFER_SIZE
         );
-        wind_set(window_handles[slot], WF_NAME, (short)((long)window_titles[slot] >> 16), (short)((long)window_titles[slot] & 0xFFFF), 0, 0);
+        set_window_title(window_handles[slot], window_titles[slot]);
 
         return 1;
     }
@@ -3974,7 +4067,7 @@ short document_window_save(short force_dialog)
         {
             app_logger_write("Unable to format window title after save-as.");
         }
-        else if (!wind_set_str(handle, WF_NAME, window_titles[slot]))
+        else if (!set_window_title(handle, window_titles[slot]))
         {
             app_logger_write("Unable to update window title after save-as.");
         }
@@ -4016,7 +4109,7 @@ short document_window_save(short force_dialog)
     {
         app_logger_write("Unable to format window title after save.");
     }
-    else if (!wind_set_str(active_handle, WF_NAME, window_titles[slot]))
+    else if (!set_window_title(active_handle, window_titles[slot]))
     {
         app_logger_write("Unable to update window title after save.");
     }
@@ -4083,7 +4176,7 @@ short document_window_remove_castle(void)
     {
         app_logger_write("Unable to format window title after castle removal.");
     }
-    else if (!wind_set_str(active_handle, WF_NAME, window_titles[slot]))
+    else if (!set_window_title(active_handle, window_titles[slot]))
     {
         app_logger_write("Unable to update window title after castle removal.");
     }
@@ -4167,7 +4260,7 @@ short document_window_add_castle(void)
     {
         app_logger_write("Unable to format window title after castle addition.");
     }
-    else if (!wind_set_str(active_handle, WF_NAME, window_titles[slot]))
+    else if (!set_window_title(active_handle, window_titles[slot]))
     {
         app_logger_write("Unable to update window title after castle addition.");
     }
@@ -4204,6 +4297,7 @@ void document_window_handle_message(const short message[8])
 {
     short slot;
     GRECT redraw_area;
+    GRECT requested_bounds;
 
     slot = find_window_slot(message[3]);
     if (slot < 0)
@@ -4229,7 +4323,7 @@ void document_window_handle_message(const short message[8])
             break;
 
         case WM_TOPPED:
-            wind_set(window_handles[slot], WF_TOP, 0, 0, 0, 0);
+            set_window_top(window_handles[slot]);
             active_document_handle = window_handles[slot];
             app_logger_write("Document window brought to front.");
             break;
@@ -4237,9 +4331,8 @@ void document_window_handle_message(const short message[8])
         case WM_FULLED:
             if (window_maximized[slot])
             {
-                if (!wind_set_grect(
+                if (!set_window_bounds(
                     window_handles[slot],
-                    WF_CURRXYWH,
                     &restore_bounds[slot]
                 ))
                 {
@@ -4269,11 +4362,7 @@ void document_window_handle_message(const short message[8])
                 {
                     app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_MAXIMIZE_FAILED);
                 }
-                else if (!wind_set_grect(
-                    window_handles[slot],
-                    WF_CURRXYWH,
-                    &full_bounds
-                ))
+                else if (!set_window_bounds(window_handles[slot], &full_bounds))
                 {
                     app_alerts_show(APP_ALERT_DOCUMENT_WINDOW_MAXIMIZE_FAILED);
                 }
@@ -4288,13 +4377,13 @@ void document_window_handle_message(const short message[8])
 
         case WM_SIZED:
         case WM_MOVED:
-            if (wind_set(
+            requested_bounds.g_x = message[4];
+            requested_bounds.g_y = message[5];
+            requested_bounds.g_w = message[6];
+            requested_bounds.g_h = message[7];
+            if (set_window_bounds(
                 window_handles[slot],
-                WF_CURRXYWH,
-                message[4],
-                message[5],
-                message[6],
-                message[7]
+                &requested_bounds
             ) && !window_maximized[slot])
             {
                 restore_bounds[slot].g_x = message[4];

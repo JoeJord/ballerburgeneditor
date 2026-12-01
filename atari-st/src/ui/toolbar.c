@@ -5,6 +5,7 @@
 #include "app_logger.h"
 #include "app_resources.h"
 #include "document_window.h"
+#include "util/ui_utils.h"
 #include "toolbar.h"
 
 /** Width of each toolbar button's layout and hit area. */
@@ -238,7 +239,7 @@ static void redraw_toolbar(const GRECT *redraw_area)
     short bottom;
 
     app_logger_write("Toolbar redraw started.");
-    if (!wind_update(BEG_UPDATE))
+    if (!screen_update_begin())
     {
         app_logger_write("Toolbar redraw could not lock window updates.");
         return;
@@ -321,7 +322,7 @@ static void redraw_toolbar(const GRECT *redraw_area)
     }
 
     vs_clip(toolbar_vdi_handle, 0, clip);
-    wind_update(END_UPDATE);
+    screen_update_end();
     app_logger_write("Toolbar redraw completed.");
 }
 
@@ -424,13 +425,7 @@ short toolbar_show(void)
         return 0;
     }
     app_logger_write("Opening toolbar window.");
-    if (!wind_open(
-        toolbar_handle,
-        toolbar_bounds.g_x,
-        toolbar_bounds.g_y,
-        toolbar_bounds.g_w,
-        toolbar_bounds.g_h
-    ))
+    if (!screen_update_begin())
     {
         wind_delete(toolbar_handle);
         toolbar_handle = 0;
@@ -439,6 +434,23 @@ short toolbar_show(void)
         toolbar_vdi_handle = 0;
         return 0;
     }
+    if (!wind_open(
+        toolbar_handle,
+        toolbar_bounds.g_x,
+        toolbar_bounds.g_y,
+        toolbar_bounds.g_w,
+        toolbar_bounds.g_h
+    ))
+    {
+        screen_update_end();
+        wind_delete(toolbar_handle);
+        toolbar_handle = 0;
+        app_alerts_show(APP_ALERT_TOOLBAR_WINDOW_OPEN_FAILED);
+        v_clsvwk(toolbar_vdi_handle);
+        toolbar_vdi_handle = 0;
+        return 0;
+    }
+    screen_update_end();
 
     app_logger_write("Toolbar displayed.");
     return 1;
@@ -454,16 +466,24 @@ void toolbar_hide(void)
     toolbar_was_open = toolbar_handle != 0;
     if (toolbar_handle != 0)
     {
+        if (!screen_update_begin())
+        {
+            app_alerts_show(APP_ALERT_TOOLBAR_WINDOW_CLOSE_FAILED);
+            return;
+        }
         if (!wind_close(toolbar_handle))
         {
+            screen_update_end();
             app_alerts_show(APP_ALERT_TOOLBAR_WINDOW_CLOSE_FAILED);
             return;
         }
         if (!wind_delete(toolbar_handle))
         {
+            screen_update_end();
             app_alerts_show(APP_ALERT_TOOLBAR_WINDOW_DELETE_FAILED);
             return;
         }
+        screen_update_end();
         toolbar_handle = 0;
     }
 
