@@ -1631,6 +1631,7 @@ static void handle_object_click(
     size_t drawing_index;
     short found;
     short inserted_vertex;
+    GRECT edge_marker_rect;
 
     if (!window_has_castle_document[slot]
         || window_documents[slot].castle_count == 0)
@@ -1643,6 +1644,33 @@ static void handle_object_click(
     baseline_y = (long long)work_y + work_height - 12;
     found = 0;
     inserted_vertex = 0;
+
+    /*
+     * The hover state is refreshed before click handling. If its edge marker
+     * is visible, the click belongs to that marker, even when the pointer is
+     * inside or outside the polygon fill.
+     */
+    if ((window_selected_object_type[slot] == CASTLE_OBJECT_WALL
+            || window_selected_object_type[slot] == CASTLE_OBJECT_ROOF)
+        && window_edge_hover_index[slot] >= 0
+        && get_edge_hover_marker_rect(
+            slot, castle, origin_x, baseline_y, &edge_marker_rect))
+    {
+        long long marker_x = (long long)edge_marker_rect.g_x
+            + edge_marker_rect.g_w / 2;
+        long long marker_y = (long long)edge_marker_rect.g_y
+            + edge_marker_rect.g_h / 2;
+        int new_x = (int)(marker_x - origin_x);
+        int new_y = (int)(baseline_y - marker_y);
+
+        if (!insert_polygon_vertex(
+                slot, window_edge_hover_index[slot], new_x, new_y))
+        {
+            app_logger_write("Unable to insert polygon vertex at edge marker.");
+        }
+        found = 1;
+        inserted_vertex = 1;
+    }
 
     /* Check wind vane (drawn last, so check first for hit detection) */
     if (!found && castle_data_is_point_set(&castle->wind_vane))
@@ -2641,6 +2669,8 @@ short document_window_handle_click(short x, short y)
     short work_y;
     short work_width;
     short work_height;
+
+    document_window_handle_mouse_move(x, y);
 
     for (index = 0; index < MAX_DOCUMENT_WINDOWS; index++)
     {

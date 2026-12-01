@@ -61,6 +61,9 @@ then invokes the corresponding feature module.
    repaint only the previous and current marker rectangles, padded by two
    pixels on each side, through the normal clipped renderer. This avoids
    full-window redraw flicker and clears small rasterization artifacts.
+   Clicking while the marker is active inserts a polygon vertex at the
+   marker's projected edge position before normal object hit-testing, so
+   polygon fill hit-tests cannot select, deselect, or start dragging instead.
    `menu_handle_key()`
    maps Ctrl+N, Ctrl+O, Ctrl+W, Ctrl+S, and Ctrl+Q
    to File-menu actions using Atari ST keyboard scan codes; Ctrl+S is recognized
