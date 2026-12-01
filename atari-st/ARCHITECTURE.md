@@ -21,8 +21,8 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/ui/toolbar.h` | Declares toolbar lifecycle, input, and layout functions. |
 | `src/ui/about_dialog.c` | Retrieves and displays the `DLG_ABOUT` dialog tree. |
 | `src/ui/about_dialog.h` | Declares the About dialog entry point. |
-| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, and implements drag-and-drop for moving castle objects including polygons. |
-| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle existence queries, object selection, and drag handling. |
+| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, and implements drag-and-drop for moving castle objects including polygons. |
+| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle existence queries, object selection, mouse-move feedback, and drag handling. |
 | `src/ui/app_resources.c` | Owns the resource filename and load lifecycle, and provides access to resource trees and strings. |
 | `src/ui/app_resources.h` | Declares resource loading, release, and resource-access functions. |
 | `src/ui/app_alerts.c` | Resolves alert fallbacks to RSC free strings when available and displays them through AES. |
@@ -53,8 +53,12 @@ then invokes the corresponding feature module.
    `toolbar_show()` then opens a fixed toolbar directly below the menu bar.
    `main()` restores the standard arrow cursor with `graf_mouse()`, since the
    application cursor is startup state rather than menu behavior.
-4. `evnt_multi()` waits for AES messages, toolbar mouse clicks, and keyboard
-   events. `menu_handle_key()` maps Ctrl+N, Ctrl+O, Ctrl+W, Ctrl+S, and Ctrl+Q
+4. `evnt_multi()` waits for AES messages, toolbar mouse clicks, keyboard
+   events, and a 50 ms mouse-hover refresh timer. The timer lets the document
+   window update a selected polygon's edge marker while the pointer moves; the
+   marker appears at the nearest point on an edge when the pointer is within
+   eight pixels and at least ten pixels from either vertex. `menu_handle_key()`
+   maps Ctrl+N, Ctrl+O, Ctrl+W, Ctrl+S, and Ctrl+Q
    to File-menu actions using Atari ST keyboard scan codes; Ctrl+S is recognized
    and logged as not implemented until document saving is added. Ctrl+N/O/W
    respect the enabled state of their menu items, and Alt-modified combinations

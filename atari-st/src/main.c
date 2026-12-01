@@ -12,6 +12,9 @@
 #include "menu.h"
 #include "toolbar.h"
 
+/** Interval in milliseconds for refreshing polygon edge hover feedback. */
+#define MOUSE_HOVER_POLL_INTERVAL 50L
+
 /**
  * Verifies that the Atari ST is running in its high-resolution monochrome mode.
  *
@@ -111,7 +114,14 @@ int main(void)
     running = 1;
     while (running)
     {
-        event_flags = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, message, 25L, &mouse_x, &mouse_y, &mouse_button, &key_state, &key, &clicks);
+        event_flags = evnt_multi(MU_MESAG | MU_BUTTON | MU_KEYBD | MU_TIMER,
+            1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, message,
+            MOUSE_HOVER_POLL_INTERVAL, &mouse_x, &mouse_y, &mouse_button,
+            &key_state, &key, &clicks);
+        if (event_flags & MU_TIMER)
+        {
+            document_window_handle_mouse_move(mouse_x, mouse_y);
+        }
         action = MENU_ACTION_NONE;
         if (event_flags & MU_MESAG)
         {
@@ -138,22 +148,12 @@ int main(void)
             if (action == MENU_ACTION_NONE)
             {
                 document_window_handle_click(mouse_x, mouse_y);
+                document_window_handle_mouse_move(mouse_x, mouse_y);
             }
         }
         if ((event_flags & MU_KEYBD) && action == MENU_ACTION_NONE)
         {
             action = menu_handle_key(key, key_state);
-        }
-        /* Check mouse movement on every event loop iteration */
-        if (action == MENU_ACTION_NONE)
-        {
-            short current_mouse_x;
-            short current_mouse_y;
-            short current_button;
-            short current_key_state;
-
-            graf_mkstate(&current_mouse_x, &current_mouse_y, &current_button, &current_key_state);
-            document_window_handle_mouse_move(current_mouse_x, current_mouse_y);
         }
 
         switch (action)
