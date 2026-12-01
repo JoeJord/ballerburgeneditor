@@ -57,7 +57,11 @@ then invokes the corresponding feature module.
    events, and a 50 ms mouse-hover refresh timer. The timer lets the document
    window update a selected polygon's edge marker while the pointer moves; the
    marker appears at the nearest point on an edge when the pointer is within
-   eight pixels and at least ten pixels from either vertex. `menu_handle_key()`
+   eight pixels and at least ten pixels from either vertex. Hover changes
+   repaint only the previous and current marker rectangles, padded by two
+   pixels on each side, through the normal clipped renderer. This avoids
+   full-window redraw flicker and clears small rasterization artifacts.
+   `menu_handle_key()`
    maps Ctrl+N, Ctrl+O, Ctrl+W, Ctrl+S, and Ctrl+Q
    to File-menu actions using Atari ST keyboard scan codes; Ctrl+S is recognized
    and logged as not implemented until document saving is added. Ctrl+N/O/W

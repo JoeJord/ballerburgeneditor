@@ -30,6 +30,8 @@
 #define WIND_VANE_FLAG_TIP_Y_OFFSET 8
 /** Lower flag attachment offset from the vane baseline. */
 #define WIND_VANE_FLAG_LOWER_Y_OFFSET 11
+/** Extra pixels repainted around an edge marker to clear rasterization artifacts. */
+#define EDGE_MARKER_REDRAW_PADDING 2
 
 enum
 {
@@ -226,6 +228,18 @@ static void closest_point_on_segment(
     long long y2,
     long long *closest_x,
     long long *closest_y
+);
+static short get_edge_hover_marker_rect(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y,
+    GRECT *marker_rect
+);
+static short expand_edge_marker_redraw_rect(
+    const GRECT *marker_rect,
+    const GRECT *work_area,
+    GRECT *redraw_rect
 );
 static short find_edge_index_for_hover(
     short slot,
@@ -1116,6 +1130,154 @@ static void closest_point_on_segment(
 }
 
 /**
+ * Gets the screen-space bounds of the current polygon edge-hover marker.
+ *
+ * @return Non-zero if a marker is currently visible for the selected polygon.
+ */
+static short get_edge_hover_marker_rect(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y,
+    GRECT *marker_rect
+)
+{
+    const CastleDataPolygon *polygon;
+    size_t drawing_index;
+    size_t edge_start;
+    size_t edge_end;
+    long long closest_x;
+    long long closest_y;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    /** Width and height of the edge-hover marker. */
+    short marker_size = 8;
+
+    if (!castle
+        || (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
+            && window_selected_object_type[slot] != CASTLE_OBJECT_ROOF)
+        || window_edge_hover_index[slot] < 0)
+    {
+        return 0;
+    }
+
+    drawing_index = window_selected_object_index[slot];
+    if (drawing_index >= castle->drawing_count
+        || castle->drawing[drawing_index].type != CASTLE_DATA_DRAW_POLYGON)
+    {
+        return 0;
+    }
+
+    polygon = &castle->drawing[drawing_index].value.polygon;
+    edge_start = (size_t)window_edge_hover_index[slot];
+    if (polygon->point_count < 2 || edge_start >= polygon->point_count)
+    {
+        return 0;
+    }
+
+    edge_end = (edge_start + 1) % polygon->point_count;
+    closest_point_on_segment(
+        window_edge_hover_x[slot],
+        window_edge_hover_y[slot],
+        origin_x + polygon->points[edge_start].x,
+        baseline_y - polygon->points[edge_start].y,
+        origin_x + polygon->points[edge_end].x,
+        baseline_y - polygon->points[edge_end].y,
+        &closest_x,
+        &closest_y
+    );
+
+    left = closest_x - marker_size / 2;
+    top = closest_y - marker_size / 2;
+    right = left + marker_size - 1;
+    bottom = top + marker_size - 1;
+    if (left < SHRT_MIN || top < SHRT_MIN
+        || right > SHRT_MAX || bottom > SHRT_MAX)
+    {
+        return 0;
+    }
+
+    marker_rect->g_x = (short)left;
+    marker_rect->g_y = (short)top;
+    marker_rect->g_w = marker_size;
+    marker_rect->g_h = marker_size;
+    return 1;
+}
+
+/**
+ * Expands the marker bounds to repaint a small surrounding area.
+ *
+ * @return Non-zero if the resulting rectangle has positive dimensions.
+ */
+static short expand_edge_marker_redraw_rect(
+    const GRECT *marker_rect,
+    const GRECT *work_area,
+    GRECT *redraw_rect
+)
+{
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long work_right;
+    long long work_bottom;
+
+    left = (long long)marker_rect->g_x - EDGE_MARKER_REDRAW_PADDING;
+    top = (long long)marker_rect->g_y - EDGE_MARKER_REDRAW_PADDING;
+    right = (long long)marker_rect->g_x + marker_rect->g_w - 1
+        + EDGE_MARKER_REDRAW_PADDING;
+    bottom = (long long)marker_rect->g_y + marker_rect->g_h - 1
+        + EDGE_MARKER_REDRAW_PADDING;
+    work_right = (long long)work_area->g_x + work_area->g_w - 1;
+    work_bottom = (long long)work_area->g_y + work_area->g_h - 1;
+
+    if (left < work_area->g_x)
+    {
+        left = work_area->g_x;
+    }
+    if (top < work_area->g_y)
+    {
+        top = work_area->g_y;
+    }
+    if (right > work_right)
+    {
+        right = work_right;
+    }
+    if (bottom > work_bottom)
+    {
+        bottom = work_bottom;
+    }
+    if (left < SHRT_MIN)
+    {
+        left = SHRT_MIN;
+    }
+    if (top < SHRT_MIN)
+    {
+        top = SHRT_MIN;
+    }
+    if (right > SHRT_MAX)
+    {
+        right = SHRT_MAX;
+    }
+    if (bottom > SHRT_MAX)
+    {
+        bottom = SHRT_MAX;
+    }
+    if (right < left || bottom < top)
+    {
+        return 0;
+    }
+
+    redraw_rect->g_x = (short)left;
+    redraw_rect->g_y = (short)top;
+    redraw_rect->g_w = (short)(right - left + 1);
+    redraw_rect->g_h = (short)(bottom - top + 1);
+    return 1;
+}
+
+/**
  * Finds the edge index for the hover position on a selected polygon.
  *
  * @param slot Window slot index.
@@ -1321,7 +1483,8 @@ static short insert_polygon_vertex(short slot, short edge_index, int new_x, int 
 }
 
 /**
- * Handles mouse movement to update edge hover state for selected polygons.
+ * Handles mouse movement to update edge-hover state for selected polygons.
+ * Redraws only the old and new marker rectangles.
  *
  * @param x Mouse X coordinate in screen space.
  * @param y Mouse Y coordinate in screen space.
@@ -1331,13 +1494,15 @@ short document_window_handle_mouse_move(short x, short y)
 {
     short index;
     short handle;
-    short old_edge_index;
     short new_edge_index;
-    short old_mouse_x;
-    short old_mouse_y;
     short redraw_needed;
+    short old_marker_visible;
+    short new_marker_visible;
     short handled;
     GRECT work_area;
+    GRECT old_marker_rect;
+    GRECT new_marker_rect;
+    const CastleDataCastle *castle;
 
     handled = 0;
     for (index = 0; index < MAX_DOCUMENT_WINDOWS; index++)
@@ -1356,9 +1521,23 @@ short document_window_handle_mouse_move(short x, short y)
             handled = 1;
         }
 
-        old_edge_index = window_edge_hover_index[index];
-        old_mouse_x = window_edge_hover_x[index];
-        old_mouse_y = window_edge_hover_y[index];
+        castle = window_has_castle_document[index]
+            && window_documents[index].castle_count > 0
+                ? &window_documents[index].castles[window_selected_castles[index]]
+                : 0;
+        if (castle)
+        {
+            long long origin_x = (long long)work_area.g_x
+                + ((long long)work_area.g_w - castle->width) / 2;
+            long long baseline_y = (long long)work_area.g_y + work_area.g_h - 12;
+
+            old_marker_visible = get_edge_hover_marker_rect(
+                index, castle, origin_x, baseline_y, &old_marker_rect);
+        }
+        else
+        {
+            old_marker_visible = 0;
+        }
         new_edge_index = -1;
 
         if (handle == active_document_handle
@@ -1381,11 +1560,43 @@ short document_window_handle_mouse_move(short x, short y)
             window_edge_hover_y[index] = y;
         }
 
-        redraw_needed = old_edge_index != new_edge_index
-            || (new_edge_index >= 0 && (old_mouse_x != x || old_mouse_y != y));
-        if (redraw_needed)
+        if (castle)
         {
-            redraw_window(handle, &work_area);
+            long long origin_x = (long long)work_area.g_x
+                + ((long long)work_area.g_w - castle->width) / 2;
+            long long baseline_y = (long long)work_area.g_y + work_area.g_h - 12;
+
+            new_marker_visible = get_edge_hover_marker_rect(
+                index, castle, origin_x, baseline_y, &new_marker_rect);
+            redraw_needed = old_marker_visible != new_marker_visible
+                || (old_marker_visible && new_marker_visible
+                    && (old_marker_rect.g_x != new_marker_rect.g_x
+                        || old_marker_rect.g_y != new_marker_rect.g_y));
+            if (redraw_needed)
+            {
+                GRECT redraw_rect;
+
+                if (old_marker_visible
+                    && expand_edge_marker_redraw_rect(
+                        &old_marker_rect, &work_area, &redraw_rect))
+                {
+                    redraw_window(handle, &redraw_rect);
+                }
+                if (new_marker_visible
+                    && expand_edge_marker_redraw_rect(
+                        &new_marker_rect, &work_area, &redraw_rect))
+                {
+                    redraw_window(handle, &redraw_rect);
+                }
+            }
+        }
+        else
+        {
+            redraw_needed = old_marker_visible;
+            if (redraw_needed)
+            {
+                redraw_window(handle, &work_area);
+            }
         }
     }
 
@@ -1913,7 +2124,7 @@ static void draw_selection_highlight(
                 const CastleDataPolygon *polygon = &castle->drawing[index].value.polygon;
                 size_t i;
                 short marker_size = 4; /* Size of corner marker squares */
-                short hover_marker_size = 8; /* Size of edge hover marker */
+                GRECT edge_marker_rect;
 
                 vswr_mode(vdi_handle, MD_REPLACE);
                 vsf_interior(vdi_handle, FIS_SOLID);
@@ -1938,39 +2149,17 @@ static void draw_selection_highlight(
                     vr_recfl(vdi_handle, marker_rect);
                 }
 
-                /* Draw edge hover marker if cursor is near an edge */
-                if (window_edge_hover_index[slot] >= 0)
+                if (get_edge_hover_marker_rect(
+                        slot, castle, origin_x, baseline_y, &edge_marker_rect))
                 {
-                    size_t edge_start = (size_t)window_edge_hover_index[slot];
-                    size_t edge_end = (edge_start + 1) % polygon->point_count;
-                    CastleDataPoint p1 = polygon->points[edge_start];
-                    CastleDataPoint p2 = polygon->points[edge_end];
-                    long long screen_x1 = origin_x + p1.x;
-                    long long screen_y1 = baseline_y - p1.y;
-                    long long screen_x2 = origin_x + p2.x;
-                    long long screen_y2 = baseline_y - p2.y;
-                    long long closest_x;
-                    long long closest_y;
-                    short hover_marker_rect[4];
-
-                    /* Find closest point on the edge */
-                    closest_point_on_segment(window_edge_hover_x[slot], window_edge_hover_y[slot],
-                                              screen_x1, screen_y1, screen_x2, screen_y2,
-                                              &closest_x, &closest_y);
-
-                    /* Draw hover marker at the closest point */
-                    if (closest_x - hover_marker_size / 2 >= SHRT_MIN
-                        && closest_x + hover_marker_size / 2 - 1 <= SHRT_MAX
-                        && closest_y - hover_marker_size / 2 >= SHRT_MIN
-                        && closest_y + hover_marker_size / 2 - 1 <= SHRT_MAX)
-                    {
-                        hover_marker_rect[0] = (short)(closest_x - hover_marker_size / 2);
-                        hover_marker_rect[1] = (short)(closest_y - hover_marker_size / 2);
-                        hover_marker_rect[2] = (short)(closest_x + hover_marker_size / 2 - 1);
-                        hover_marker_rect[3] = (short)(closest_y + hover_marker_size / 2 - 1);
-
-                        vr_recfl(vdi_handle, hover_marker_rect);
-                    }
+                    short marker_rect[4];
+                    marker_rect[0] = edge_marker_rect.g_x;
+                    marker_rect[1] = edge_marker_rect.g_y;
+                    marker_rect[2] = edge_marker_rect.g_x
+                        + edge_marker_rect.g_w - 1;
+                    marker_rect[3] = edge_marker_rect.g_y
+                        + edge_marker_rect.g_h - 1;
+                    vr_recfl(vdi_handle, marker_rect);
                 }
 
                 vswr_mode(vdi_handle, MD_XOR);
