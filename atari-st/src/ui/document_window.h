@@ -117,6 +117,20 @@ short document_window_add_wind_vane(void);
 short document_window_add_cannon(void);
 
 /**
+ * Checks whether the active castle has money storage.
+ *
+ * @return Non-zero if the active castle has money storage set.
+ */
+short document_window_has_money(void);
+
+/**
+ * Adds money storage to the active castle at position (0, 0) with resource unit size.
+ *
+ * @return Non-zero if the money storage was added successfully.
+ */
+short document_window_add_money_storage(void);
+
+/**
  * Checks whether the active document has unsaved changes.
  *
  * @return Non-zero if the active document has been modified.

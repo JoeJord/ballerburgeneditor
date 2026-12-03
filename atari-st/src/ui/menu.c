@@ -79,6 +79,8 @@ static short save_as_enabled;
 static short delete_element_enabled;
 /** Current enabled state of the Add Throne menu item. */
 static short add_throne_enabled;
+/** Current enabled state of the Add Money Storage menu item. */
+static short add_money_enabled;
 /** Current enabled state of the Add Cannon menu item. */
 static short add_cannon_enabled;
 /** Current enabled state of the Add Wind Vane menu item. */
@@ -199,6 +201,7 @@ short menu_show(void)
         return 0;
     }
     add_cannon_enabled = 0;
+    add_money_enabled = 0;
     zoom_in_enabled = 0;
     zoom_out_enabled = 0;
     zoom_levels_enabled = 0;
@@ -258,6 +261,7 @@ void menu_hide(void)
     save_as_enabled = 0;
     delete_element_enabled = 0;
     add_cannon_enabled = 0;
+    add_money_enabled = 0;
     add_wind_vane_enabled = 0;
     zoom_in_enabled = 0;
     zoom_out_enabled = 0;
@@ -550,6 +554,36 @@ short menu_set_add_throne_enabled(short enabled)
         new_state
             ? "Add Throne menu item enabled."
             : "Add Throne menu item disabled."
+    );
+    return 1;
+}
+
+/**
+ * Enables or disables the Add Money Storage menu item.
+ *
+ * @param enabled Non-zero to enable the item.
+ * @return Non-zero if AES updated the menu item successfully.
+ */
+short menu_set_add_money_enabled(short enabled)
+{
+    short new_state;
+
+    new_state = enabled != 0;
+    if (new_state == add_money_enabled)
+    {
+        return 1;
+    }
+
+    if (!menu_ienable(menu_tree, MENU_MONEY_ADD, new_state))
+    {
+        return 0;
+    }
+
+    add_money_enabled = new_state;
+    app_logger_write(
+        new_state
+            ? "Add Money Storage menu item enabled."
+            : "Add Money Storage menu item disabled."
     );
     return 1;
 }

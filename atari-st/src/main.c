@@ -233,6 +233,7 @@ int main(void)
 
             case MENU_ACTION_ADD_MONEY_STORAGE:
                 app_logger_write("Edit action requested: add money storage.");
+                document_window_add_money_storage();
                 break;
 
             case MENU_ACTION_ADD_POWDER_STORAGE:
@@ -394,6 +395,12 @@ int main(void)
         ))
         {
             app_logger_write("Unable to update add throne menu item.");
+        }
+        if (!menu_set_add_money_enabled(
+            document_window_has_castle() && !document_window_has_money()
+        ))
+        {
+            app_logger_write("Unable to update add money menu item.");
         }
         if (!menu_set_add_cannon_enabled(
             document_window_has_castle()

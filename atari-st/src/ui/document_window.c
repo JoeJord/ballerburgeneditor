@@ -4963,6 +4963,107 @@ short document_window_has_wind_vane(void)
 }
 
 /**
+ * Checks whether the active castle has money storage.
+ *
+ * @return Non-zero if the active castle has money storage set.
+ */
+short document_window_has_money(void)
+{
+    short active_handle;
+    short slot;
+    const CastleDataCastle *castle;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot])
+    {
+        return 0;
+    }
+
+    if (window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    return castle_data_is_point_set(&castle->money);
+}
+
+/**
+ * Adds money storage to the active castle at position (0, 0) with resource unit size.
+ *
+ * @return Non-zero if the money storage was added successfully.
+ */
+short document_window_add_money_storage(void)
+{
+    short active_handle;
+    short slot;
+    CastleDataCastle *castle;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot])
+    {
+        return 0;
+    }
+
+    if (window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+
+    /* Only add if money storage is not already set */
+    if (castle_data_is_point_set(&castle->money))
+    {
+        return 0;
+    }
+
+    /* Set money at position (0, 0) with resource unit size */
+    castle->money.x = 0;
+    castle->money.y = 0;
+    castle->money_storage.width = RESOURCE_MONEY_UNIT_WIDTH;
+    castle->money_storage.height = RESOURCE_MONEY_UNIT_HEIGHT;
+    update_castle_scroll_state(slot);
+
+    /* Mark document as modified */
+    window_modified[slot] = 1;
+
+    /* Update window title to show modification */
+    {
+        char title_buffer[CASTLE_TITLE_BUFFER_SIZE];
+        format_castle_title(
+            slot,
+            window_file_names[slot],
+            window_selected_castles[slot] + 1,
+            window_documents[slot].castle_count,
+            title_buffer,
+            CASTLE_TITLE_BUFFER_SIZE
+        );
+        set_window_title(window_handles[slot], title_buffer);
+    }
+
+    /* Redraw the window */
+    {
+        short work_x;
+        short work_y;
+        short work_width;
+        short work_height;
+        GRECT redraw_area;
+
+        if (wind_get(window_handles[slot], WF_WORKXYWH, &work_x, &work_y, &work_width, &work_height))
+        {
+            redraw_area.g_x = work_x;
+            redraw_area.g_y = work_y;
+            redraw_area.g_w = work_width;
+            redraw_area.g_h = work_height;
+            redraw_window(window_handles[slot], &redraw_area);
+        }
+    }
+
+    return 1;
+}
+
+/**
  * Returns the cannon count of the active castle.
  *
  * @return The cannon count, or zero if no castle is active.
