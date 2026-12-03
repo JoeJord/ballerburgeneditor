@@ -163,6 +163,36 @@ short document_window_remove_castle(void);
 short document_window_add_castle(void);
 
 /**
+ * Sets the active document's zoom to one of the supported percentage levels.
+ *
+ * @param zoom_percent Requested zoom percentage.
+ * @return Non-zero if the active castle view was updated.
+ */
+short document_window_set_zoom(short zoom_percent);
+
+/**
+ * Moves the active document to the next supported zoom level.
+ *
+ * @param direction Negative for zoom out, positive for zoom in.
+ * @return Non-zero if the active castle view was updated.
+ */
+short document_window_step_zoom(short direction);
+
+/**
+ * Checks if zooming in is possible for the active document.
+ *
+ * @return Non-zero if zoom in is possible, zero otherwise.
+ */
+short document_window_can_zoom_in(void);
+
+/**
+ * Checks if zooming out is possible for the active document.
+ *
+ * @return Non-zero if zoom out is possible, zero otherwise.
+ */
+short document_window_can_zoom_out(void);
+
+/**
  * Handles window-related messages from the AES event loop.
  *
  * @param message Eight-word AES message buffer.

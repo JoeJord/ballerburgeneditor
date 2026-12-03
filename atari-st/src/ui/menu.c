@@ -5,6 +5,7 @@
 #include "app_alerts.h"
 #include "app_logger.h"
 #include "menu.h"
+#include "document_window.h"
 
 enum
 {
@@ -16,7 +17,20 @@ enum
     MENU_SCAN_O = 0x18, /**< Atari ST scan code for O. */
     MENU_SCAN_S = 0x1f, /**< Atari ST scan code for S. */
     MENU_SCAN_N = 0x31, /**< Atari ST scan code for N. */
-    MENU_SCAN_DELETE = 0x53 /**< Atari ST scan code for Delete. */
+    MENU_SCAN_DELETE = 0x53, /**< Atari ST scan code for Delete. */
+    MENU_SCAN_1 = 0x02, /**< Atari ST scan code for 1. */
+    MENU_SCAN_2 = 0x03, /**< Atari ST scan code for 2. */
+    MENU_SCAN_3 = 0x04, /**< Atari ST scan code for 3. */
+    MENU_SCAN_4 = 0x05, /**< Atari ST scan code for 4. */
+    MENU_SCAN_5 = 0x06, /**< Atari ST scan code for 5. */
+    MENU_SCAN_6 = 0x07, /**< Atari ST scan code for 6. */
+    MENU_SCAN_7 = 0x08, /**< Atari ST scan code for 7. */
+    MENU_SCAN_8 = 0x09, /**< Atari ST scan code for 8. */
+    MENU_SCAN_9 = 0x0a, /**< Atari ST scan code for 9. */
+    MENU_SCAN_PLUS = 0x0c, /**< Atari ST scan code for + on main keyboard (Shift+=). */
+    MENU_SCAN_MINUS = 0x0d, /**< Atari ST scan code for - on main keyboard (Shift+_). */
+    MENU_SCAN_PLUS_NUMPAD = 0x4e, /**< Atari ST scan code for + on numeric keypad. */
+    MENU_SCAN_MINUS_NUMPAD = 0x4a /**< Atari ST scan code for - on numeric keypad. */
 };
 
 /**
@@ -69,6 +83,12 @@ static short add_throne_enabled;
 static short add_cannon_enabled;
 /** Current enabled state of the Add Wind Vane menu item. */
 static short add_wind_vane_enabled;
+/** Current enabled state of the Zoom In menu item. */
+static short zoom_in_enabled;
+/** Current enabled state of the Zoom Out menu item. */
+static short zoom_out_enabled;
+/** Current enabled state of the zoom level menu items (100%-900%, 50%, 30%, 25%). */
+static short zoom_levels_enabled;
 
 /**
  * Loads the menu resource and installs its MAIN tree with AES.
@@ -109,6 +129,20 @@ short menu_show(void)
     menu_tree[MENU_WALL_ADD].ob_flags |= OF_SELECTABLE;
     menu_tree[MENU_ROOF_ADD].ob_flags |= OF_SELECTABLE;
     menu_tree[MENU_EDIT_DEL].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_IN].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_OUT].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_900].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_800].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_700].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_600].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_500].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_400].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_300].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_200].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_100].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_50].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_30].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_ZOOM_25].ob_flags |= OF_SELECTABLE;
 
     previous_castle_enabled = -1;
     next_castle_enabled = -1;
@@ -120,6 +154,8 @@ short menu_show(void)
     add_throne_enabled = -1;
     add_cannon_enabled = -1;
     add_wind_vane_enabled = -1;
+    zoom_in_enabled = -1;
+    zoom_out_enabled = -1;
     if (!menu_set_castle_navigation_enabled(0, 0))
     {
         app_logger_write("Unable to disable castle navigation menu items.");
@@ -163,6 +199,29 @@ short menu_show(void)
         return 0;
     }
     add_cannon_enabled = 0;
+    zoom_in_enabled = 0;
+    zoom_out_enabled = 0;
+    zoom_levels_enabled = 0;
+    if (!menu_ienable(menu_tree, MENU_ZOOM_IN, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_OUT, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_900, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_800, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_700, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_600, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_500, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_400, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_300, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_200, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_100, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_50, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_30, 0)
+        || !menu_ienable(menu_tree, MENU_ZOOM_25, 0))
+    {
+        app_alerts_show(APP_ALERT_DOCUMENT_MENU_UPDATE_FAILED);
+        app_resources_release();
+        menu_tree = 0;
+        return 0;
+    }
 
     if (!menu_bar(menu_tree, 1))
     {
@@ -200,6 +259,9 @@ void menu_hide(void)
     delete_element_enabled = 0;
     add_cannon_enabled = 0;
     add_wind_vane_enabled = 0;
+    zoom_in_enabled = 0;
+    zoom_out_enabled = 0;
+    zoom_levels_enabled = 0;
 }
 
 /**
@@ -553,6 +615,56 @@ short menu_set_add_wind_vane_enabled(short enabled)
 }
 
 /**
+ * Enables or disables the Zoom In, Zoom Out, and zoom level menu items together.
+ *
+ * @param enabled Non-zero to enable all zoom menu items.
+ * @return Non-zero if AES updated all menu items successfully.
+ */
+short menu_set_zoom_enabled(short enabled)
+{
+    short new_state;
+    short can_zoom_in;
+    short can_zoom_out;
+
+    new_state = enabled != 0;
+    can_zoom_in = new_state && document_window_can_zoom_in();
+    can_zoom_out = new_state && document_window_can_zoom_out();
+
+    if (can_zoom_in == zoom_in_enabled && can_zoom_out == zoom_out_enabled)
+    {
+        return 1;
+    }
+
+    if (!menu_ienable(menu_tree, MENU_ZOOM_IN, can_zoom_in)
+        || !menu_ienable(menu_tree, MENU_ZOOM_OUT, can_zoom_out)
+        || !menu_ienable(menu_tree, MENU_ZOOM_900, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_800, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_700, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_600, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_500, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_400, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_300, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_200, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_100, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_50, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_30, new_state)
+        || !menu_ienable(menu_tree, MENU_ZOOM_25, new_state))
+    {
+        return 0;
+    }
+
+    zoom_in_enabled = can_zoom_in;
+    zoom_out_enabled = can_zoom_out;
+    zoom_levels_enabled = new_state;
+    app_logger_write(
+        new_state
+            ? "Zoom menu items enabled."
+            : "Zoom menu items disabled."
+    );
+    return 1;
+}
+
+/**
  * Handles a message from AES and normalizes selected menu titles.
  *
  * @param message Eight-word AES message buffer.
@@ -650,6 +762,62 @@ MenuAction menu_handle_message(const short message[8])
             action = MENU_ACTION_DELETE_ELEMENT;
             break;
 
+        case MENU_ZOOM_IN:
+            action = MENU_ACTION_ZOOM_IN;
+            break;
+
+        case MENU_ZOOM_OUT:
+            action = MENU_ACTION_ZOOM_OUT;
+            break;
+
+        case MENU_ZOOM_900:
+            action = MENU_ACTION_ZOOM_900;
+            break;
+
+        case MENU_ZOOM_800:
+            action = MENU_ACTION_ZOOM_800;
+            break;
+
+        case MENU_ZOOM_700:
+            action = MENU_ACTION_ZOOM_700;
+            break;
+
+        case MENU_ZOOM_600:
+            action = MENU_ACTION_ZOOM_600;
+            break;
+
+        case MENU_ZOOM_500:
+            action = MENU_ACTION_ZOOM_500;
+            break;
+
+        case MENU_ZOOM_400:
+            action = MENU_ACTION_ZOOM_400;
+            break;
+
+        case MENU_ZOOM_300:
+            action = MENU_ACTION_ZOOM_300;
+            break;
+
+        case MENU_ZOOM_200:
+            action = MENU_ACTION_ZOOM_200;
+            break;
+
+        case MENU_ZOOM_100:
+            action = MENU_ACTION_ZOOM_100;
+            break;
+
+        case MENU_ZOOM_50:
+            action = MENU_ACTION_ZOOM_50;
+            break;
+
+        case MENU_ZOOM_30:
+            action = MENU_ACTION_ZOOM_30;
+            break;
+
+        case MENU_ZOOM_25:
+            action = MENU_ACTION_ZOOM_25;
+            break;
+
         default:
             action = MENU_ACTION_NONE;
             break;
@@ -670,6 +838,7 @@ MenuAction menu_handle_message(const short message[8])
 MenuAction menu_handle_key(short key, short key_state)
 {
     short scan_code;
+    short ascii_code;
 
     if (key_state & MENU_KEYBOARD_ALT_MASK)
     {
@@ -677,6 +846,18 @@ MenuAction menu_handle_key(short key, short key_state)
     }
 
     scan_code = (short)(((unsigned short)key >> 8) & 0x00ff);
+    ascii_code = key & 0xff;
+
+    /* Check ASCII codes for + and - (portable across keyboard layouts) */
+    if (ascii_code == '+' && zoom_in_enabled)
+    {
+        return MENU_ACTION_ZOOM_IN;
+    }
+    if (ascii_code == '-' && zoom_out_enabled)
+    {
+        return MENU_ACTION_ZOOM_OUT;
+    }
+
     switch (scan_code)
     {
         case MENU_SCAN_N:
@@ -713,6 +894,86 @@ MenuAction menu_handle_key(short key, short key_state)
         case MENU_SCAN_DELETE:
             return delete_element_enabled
                 ? MENU_ACTION_DELETE_ELEMENT
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_PLUS:
+        case MENU_SCAN_PLUS_NUMPAD:
+            return zoom_in_enabled
+                ? MENU_ACTION_ZOOM_IN
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_MINUS:
+        case MENU_SCAN_MINUS_NUMPAD:
+            return zoom_out_enabled
+                ? MENU_ACTION_ZOOM_OUT
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_1:
+            return is_ctrl_pressed(key_state) && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_100
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_2:
+            if (is_ctrl_pressed(key_state) && is_shift_pressed(key_state))
+            {
+                return zoom_levels_enabled
+                    ? MENU_ACTION_ZOOM_50
+                    : MENU_ACTION_NONE;
+            }
+            return is_ctrl_pressed(key_state) && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_200
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_3:
+            if (is_ctrl_pressed(key_state) && is_shift_pressed(key_state))
+            {
+                return zoom_levels_enabled
+                    ? MENU_ACTION_ZOOM_30
+                    : MENU_ACTION_NONE;
+            }
+            return is_ctrl_pressed(key_state) && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_300
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_4:
+            if (is_ctrl_pressed(key_state) && is_shift_pressed(key_state))
+            {
+                return zoom_levels_enabled
+                    ? MENU_ACTION_ZOOM_25
+                    : MENU_ACTION_NONE;
+            }
+            return is_ctrl_pressed(key_state) && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_400
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_5:
+            return is_ctrl_pressed(key_state) && !is_shift_pressed(key_state)
+                && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_500
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_6:
+            return is_ctrl_pressed(key_state) && !is_shift_pressed(key_state)
+                && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_600
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_7:
+            return is_ctrl_pressed(key_state) && !is_shift_pressed(key_state)
+                && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_700
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_8:
+            return is_ctrl_pressed(key_state) && !is_shift_pressed(key_state)
+                && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_800
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_9:
+            return is_ctrl_pressed(key_state) && !is_shift_pressed(key_state)
+                && zoom_levels_enabled
+                ? MENU_ACTION_ZOOM_900
                 : MENU_ACTION_NONE;
 
         default:

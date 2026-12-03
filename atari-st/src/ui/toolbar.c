@@ -44,6 +44,9 @@ static ToolbarButton toolbar_buttons[] = {
     { MENU_ACTION_ADD_WALL, IC_WALL_ADD, 0, 0 },
     { MENU_ACTION_ADD_ROOF, IC_ROOF_ADD, 0, 0 },
     { MENU_ACTION_DELETE_ELEMENT, IC_EDIT_DEL, 0, 0 },
+    { MENU_ACTION_ZOOM_OUT, IC_MENU_ZOOM_OUT, 0, 0 },
+    { MENU_ACTION_ZOOM_100, IC_MENU_ZOOM_100, 0, 0 },
+    { MENU_ACTION_ZOOM_IN, IC_MENU_ZOOM_IN, 0, 0 },
     { MENU_ACTION_ABOUT, IC_ABOUT, 0, 0 }
 };
 /** AES handle for the fixed, borderless toolbar window. */
@@ -74,89 +77,6 @@ static short load_toolbar_icons(void)
 
     for (index = 0; index < toolbar_button_count(); index++)
     {
-        switch (toolbar_buttons[index].action)
-        {
-            case MENU_ACTION_QUIT:
-                app_logger_write("Loading toolbar icon IC_QUIT.");
-                break;
-
-            case MENU_ACTION_NEW:
-                app_logger_write("Loading toolbar icon IC_FILE_NEW.");
-                break;
-
-            case MENU_ACTION_OPEN:
-                app_logger_write("Loading toolbar icon IC_FILE_OPEN.");
-                break;
-
-            case MENU_ACTION_CLOSE:
-                break;
-
-            case MENU_ACTION_SAVE:
-                app_logger_write("Loading toolbar icon IC_FILE_SAVE.");
-                break;
-
-            case MENU_ACTION_SAVE_AS:
-                break;
-
-            case MENU_ACTION_ABOUT:
-                app_logger_write("Loading toolbar icon IC_ABOUT.");
-                break;
-
-            case MENU_ACTION_PREVIOUS_CASTLE:
-                app_logger_write("Loading toolbar icon IC_PREV_CASTLE.");
-                break;
-
-            case MENU_ACTION_NEXT_CASTLE:
-                app_logger_write("Loading toolbar icon IC_NEXT_CASTLE.");
-                break;
-
-            case MENU_ACTION_DELETE_CASTLE:
-                app_logger_write("Loading toolbar icon IC_CASTLE_DEL.");
-                break;
-
-            case MENU_ACTION_ADD_CASTLE:
-                app_logger_write("Loading toolbar icon IC_CASTLE_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_THRONE:
-                app_logger_write("Loading toolbar icon IC_THRONE_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_MONEY_STORAGE:
-                app_logger_write("Loading toolbar icon IC_MONEY_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_POWDER_STORAGE:
-                app_logger_write("Loading toolbar icon IC_POWDER_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_BALL_STORAGE:
-                app_logger_write("Loading toolbar icon IC_BALLS_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_CANNON:
-                app_logger_write("Loading toolbar icon IC_CANNON_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_WIND_VANE:
-                app_logger_write("Loading toolbar icon IC_VANE_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_WALL:
-                app_logger_write("Loading toolbar icon IC_WALL_ADD.");
-                break;
-
-            case MENU_ACTION_ADD_ROOF:
-                app_logger_write("Loading toolbar icon IC_ROOF_ADD.");
-                break;
-
-            case MENU_ACTION_DELETE_ELEMENT:
-                app_logger_write("Loading toolbar icon IC_EDIT_DEL.");
-                break;
-
-            case MENU_ACTION_NONE:
-                break;
-        }
         toolbar_buttons[index].image_block =
             app_resources_get_free_image(toolbar_buttons[index].resource_index);
         if (!toolbar_buttons[index].image_block)
@@ -555,60 +475,6 @@ MenuAction toolbar_handle_click(short x, short y)
             && y >= button_top
             && y < button_bottom)
         {
-            switch (toolbar_buttons[index].action)
-            {
-                case MENU_ACTION_QUIT:
-                    app_logger_write("Toolbar: Quit button clicked.");
-                    break;
-
-                case MENU_ACTION_NEW:
-                    app_logger_write("Toolbar: New button clicked.");
-                    break;
-
-                case MENU_ACTION_OPEN:
-                    app_logger_write("Toolbar: Open button clicked.");
-                    break;
-
-                case MENU_ACTION_CLOSE:
-                    break;
-
-                case MENU_ACTION_SAVE:
-                    app_logger_write("Toolbar: Save button clicked.");
-                    document_window_save(0);
-                    break;
-
-                case MENU_ACTION_SAVE_AS:
-                    break;
-
-                case MENU_ACTION_ABOUT:
-                    app_logger_write("Toolbar: Info button clicked.");
-                    break;
-
-                case MENU_ACTION_PREVIOUS_CASTLE:
-                    app_logger_write("Toolbar: Previous castle button clicked.");
-                    break;
-
-                case MENU_ACTION_NEXT_CASTLE:
-                    app_logger_write("Toolbar: Next castle button clicked.");
-                    break;
-
-                case MENU_ACTION_DELETE_CASTLE:
-                case MENU_ACTION_ADD_CASTLE:
-                case MENU_ACTION_ADD_THRONE:
-                case MENU_ACTION_ADD_MONEY_STORAGE:
-                case MENU_ACTION_ADD_POWDER_STORAGE:
-                case MENU_ACTION_ADD_BALL_STORAGE:
-                case MENU_ACTION_ADD_CANNON:
-                case MENU_ACTION_ADD_WIND_VANE:
-                case MENU_ACTION_ADD_WALL:
-                case MENU_ACTION_ADD_ROOF:
-                case MENU_ACTION_DELETE_ELEMENT:
-                    app_logger_write("Toolbar: Edit action button clicked.");
-                    break;
-
-                case MENU_ACTION_NONE:
-                    break;
-            }
             return toolbar_buttons[index].action;
         }
     }

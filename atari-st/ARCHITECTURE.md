@@ -151,7 +151,10 @@ window is opened. The selected castle's polygon geometry is drawn in the
 document work area, horizontally centered with its baseline near the bottom
 when fully visible. Oversized castles provide GEM horizontal and vertical
 scrollbars; arrow, page, and slider messages update the castle content offsets
-and redraw the work area.
+and redraw the work area. The Zoom menu applies per-window zoom levels from
+25% through 900%; Zoom In and Zoom Out move through those supported levels.
+Castle geometry, object sprites, hit-testing, scroll ranges, and drag
+coordinates all use the current window zoom.
 The bounds and slider proportions are recalculated as objects or polygon points
 move, so enlarged geometry remains reachable. Resizing a document window updates
 the slider ranges and redraws the castle using the current, clamped scroll

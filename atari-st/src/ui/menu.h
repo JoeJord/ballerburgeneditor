@@ -49,7 +49,35 @@ typedef enum
     /** The user requested creating a roof polygon. */
     MENU_ACTION_ADD_ROOF,
     /** The user requested deleting the selected editor element. */
-    MENU_ACTION_DELETE_ELEMENT
+    MENU_ACTION_DELETE_ELEMENT,
+    /** The user requested zooming in. */
+    MENU_ACTION_ZOOM_IN,
+    /** The user requested zooming out. */
+    MENU_ACTION_ZOOM_OUT,
+    /** The user requested zooming to 900%. */
+    MENU_ACTION_ZOOM_900,
+    /** The user requested zooming to 800%. */
+    MENU_ACTION_ZOOM_800,
+    /** The user requested zooming to 700%. */
+    MENU_ACTION_ZOOM_700,
+    /** The user requested zooming to 600%. */
+    MENU_ACTION_ZOOM_600,
+    /** The user requested zooming to 500%. */
+    MENU_ACTION_ZOOM_500,
+    /** The user requested zooming to 400%. */
+    MENU_ACTION_ZOOM_400,
+    /** The user requested zooming to 300%. */
+    MENU_ACTION_ZOOM_300,
+    /** The user requested zooming to 200%. */
+    MENU_ACTION_ZOOM_200,
+    /** The user requested zooming to 100%. */
+    MENU_ACTION_ZOOM_100,
+    /** The user requested zooming to 50%. */
+    MENU_ACTION_ZOOM_50,
+    /** The user requested zooming to 30%. */
+    MENU_ACTION_ZOOM_30,
+    /** The user requested zooming to 25%. */
+    MENU_ACTION_ZOOM_25
 } MenuAction;
 
 /**
@@ -155,6 +183,14 @@ short menu_set_add_cannon_enabled(short enabled);
  * @return Non-zero if AES updated the menu item successfully.
  */
 short menu_set_add_wind_vane_enabled(short enabled);
+
+/**
+ * Enables or disables the Zoom In and Zoom Out menu items together.
+ *
+ * @param enabled Non-zero to enable both items.
+ * @return Non-zero if AES updated both menu items successfully.
+ */
+short menu_set_zoom_enabled(short enabled);
 
 /**
  * Handles a message from the application's AES event loop.

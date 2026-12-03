@@ -266,6 +266,76 @@ int main(void)
                 document_window_remove_selected_object();
                 break;
 
+            case MENU_ACTION_ZOOM_IN:
+                document_window_step_zoom(1);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_OUT:
+                document_window_step_zoom(-1);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_900:
+                document_window_set_zoom(900);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_800:
+                document_window_set_zoom(800);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_700:
+                document_window_set_zoom(700);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_600:
+                document_window_set_zoom(600);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_500:
+                document_window_set_zoom(500);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_400:
+                document_window_set_zoom(400);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_300:
+                document_window_set_zoom(300);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_200:
+                document_window_set_zoom(200);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_100:
+                document_window_set_zoom(100);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_50:
+                document_window_set_zoom(50);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_30:
+                document_window_set_zoom(30);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
+            case MENU_ACTION_ZOOM_25:
+                document_window_set_zoom(25);
+                menu_set_zoom_enabled(document_window_has_open_windows());
+                break;
+
             case MENU_ACTION_QUIT:
                 app_logger_write("Action: Quit.");
                 if (document_window_has_unsaved_changes())
@@ -337,6 +407,10 @@ int main(void)
         ))
         {
             app_logger_write("Unable to update add wind vane menu item.");
+        }
+        if (!menu_set_zoom_enabled(document_window_has_open_windows()))
+        {
+            app_logger_write("Unable to update zoom menu items.");
         }
     }
 
