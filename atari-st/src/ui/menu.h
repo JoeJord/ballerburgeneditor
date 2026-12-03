@@ -177,6 +177,14 @@ short menu_set_add_throne_enabled(short enabled);
 short menu_set_add_money_enabled(short enabled);
 
 /**
+ * Enables or disables the Add Powder Storage menu item.
+ *
+ * @param enabled Non-zero to enable the item.
+ * @return Non-zero if AES updated the menu item successfully.
+ */
+short menu_set_add_powder_enabled(short enabled);
+
+/**
  * Enables or disables the Add Cannon menu item.
  *
  * @param enabled Non-zero to enable the item.

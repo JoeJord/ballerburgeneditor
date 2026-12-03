@@ -238,6 +238,7 @@ int main(void)
 
             case MENU_ACTION_ADD_POWDER_STORAGE:
                 app_logger_write("Edit action requested: add powder storage.");
+                document_window_add_powder_storage();
                 break;
 
             case MENU_ACTION_ADD_BALL_STORAGE:
@@ -401,6 +402,12 @@ int main(void)
         ))
         {
             app_logger_write("Unable to update add money menu item.");
+        }
+        if (!menu_set_add_powder_enabled(
+            document_window_has_castle() && !document_window_has_powder()
+        ))
+        {
+            app_logger_write("Unable to update add powder menu item.");
         }
         if (!menu_set_add_cannon_enabled(
             document_window_has_castle()

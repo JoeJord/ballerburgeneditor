@@ -81,6 +81,8 @@ static short delete_element_enabled;
 static short add_throne_enabled;
 /** Current enabled state of the Add Money Storage menu item. */
 static short add_money_enabled;
+/** Current enabled state of the Add Powder Storage menu item. */
+static short add_powder_enabled;
 /** Current enabled state of the Add Cannon menu item. */
 static short add_cannon_enabled;
 /** Current enabled state of the Add Wind Vane menu item. */
@@ -202,6 +204,7 @@ short menu_show(void)
     }
     add_cannon_enabled = 0;
     add_money_enabled = 0;
+    add_powder_enabled = 0;
     zoom_in_enabled = 0;
     zoom_out_enabled = 0;
     zoom_levels_enabled = 0;
@@ -262,6 +265,7 @@ void menu_hide(void)
     delete_element_enabled = 0;
     add_cannon_enabled = 0;
     add_money_enabled = 0;
+    add_powder_enabled = 0;
     add_wind_vane_enabled = 0;
     zoom_in_enabled = 0;
     zoom_out_enabled = 0;
@@ -584,6 +588,36 @@ short menu_set_add_money_enabled(short enabled)
         new_state
             ? "Add Money Storage menu item enabled."
             : "Add Money Storage menu item disabled."
+    );
+    return 1;
+}
+
+/**
+ * Enables or disables the Add Powder Storage menu item.
+ *
+ * @param enabled Non-zero to enable the item.
+ * @return Non-zero if AES updated the menu item successfully.
+ */
+short menu_set_add_powder_enabled(short enabled)
+{
+    short new_state;
+
+    new_state = enabled != 0;
+    if (new_state == add_powder_enabled)
+    {
+        return 1;
+    }
+
+    if (!menu_ienable(menu_tree, MENU_POWDER_ADD, new_state))
+    {
+        return 0;
+    }
+
+    add_powder_enabled = new_state;
+    app_logger_write(
+        new_state
+            ? "Add Powder Storage menu item enabled."
+            : "Add Powder Storage menu item disabled."
     );
     return 1;
 }

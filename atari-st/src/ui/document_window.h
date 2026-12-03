@@ -131,6 +131,20 @@ short document_window_has_money(void);
 short document_window_add_money_storage(void);
 
 /**
+ * Checks whether the active castle has powder storage.
+ *
+ * @return Non-zero if the active castle has powder storage set.
+ */
+short document_window_has_powder(void);
+
+/**
+ * Adds powder storage to the active castle at position (0, 0) with resource unit size.
+ *
+ * @return Non-zero if the powder storage was added successfully.
+ */
+short document_window_add_powder_storage(void);
+
+/**
  * Checks whether the active document has unsaved changes.
  *
  * @return Non-zero if the active document has been modified.
