@@ -41,6 +41,25 @@
 #define DRAG_AUTO_SCROLL_EDGE 12
 /** Scroll distance applied per drag timer tick. */
 #define DRAG_AUTO_SCROLL_STEP 8
+/** Resource-area resize handle hit radius in screen pixels. */
+#define RESOURCE_CORNER_HIT_RADIUS 6
+/** Size of a resource-area resize marker in screen pixels. */
+#define RESOURCE_CORNER_MARKER_SIZE 6
+/** Size of the resource-area marker currently being dragged. */
+#define RESOURCE_CORNER_ACTIVE_MARKER_SIZE 8
+
+enum
+{
+    RESOURCE_MONEY_UNIT_WIDTH = 7, /**< Horizontal slot size for one money sack. */
+    RESOURCE_MONEY_UNIT_HEIGHT = 10, /**< Vertical slot size for one money sack. */
+    RESOURCE_MONEY_PER_UNIT = 150, /**< Starting money represented by one sack. */
+    RESOURCE_POWDER_UNIT_WIDTH = 9, /**< Horizontal slot size for one powder barrel. */
+    RESOURCE_POWDER_UNIT_HEIGHT = 9, /**< Vertical slot size for one powder barrel. */
+    RESOURCE_POWDER_PER_UNIT = 30, /**< Starting powder represented by one barrel. */
+    RESOURCE_BALL_UNIT_WIDTH = 6, /**< Horizontal slot size for one cannonball. */
+    RESOURCE_BALL_UNIT_HEIGHT = 6, /**< Vertical slot size for one cannonball. */
+    RESOURCE_BALLS_PER_UNIT = 1 /**< Starting cannonballs represented by one sprite. */
+};
 
 enum
 {
@@ -125,6 +144,12 @@ static short window_selected_object_type[MAX_DOCUMENT_WINDOWS];
 static size_t window_selected_object_index[MAX_DOCUMENT_WINDOWS];
 /** Whether an object is currently being dragged in each document window. */
 static short window_dragging[MAX_DOCUMENT_WINDOWS];
+/** Active resource-area resize corner (bottom-left 0, bottom-right 1, top-left 2, top-right 3). */
+static short window_drag_resource_corner[MAX_DOCUMENT_WINDOWS];
+/** Original resource-area width captured when a corner resize starts. */
+static int window_drag_original_width[MAX_DOCUMENT_WINDOWS];
+/** Original resource-area height captured when a corner resize starts. */
+static int window_drag_original_height[MAX_DOCUMENT_WINDOWS];
 /** Horizontal scroll offset of the scaled castle content in pixels. */
 static long long window_scroll_x[MAX_DOCUMENT_WINDOWS];
 /** Vertical scroll offset of the scaled castle content in pixels. */
@@ -244,6 +269,20 @@ static short update_object_position(
     short work_y,
     short work_width,
     short work_height
+);
+static short find_selected_resource_corner(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y,
+    short mouse_x,
+    short mouse_y
+);
+static void draw_resource_resize_handles(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y
 );
 static short set_window_title(short handle, const char *title);
 static short set_window_bounds(short handle, const GRECT *bounds);
@@ -1841,9 +1880,10 @@ static void draw_castle_objects(
             slot,
             castle->money,
             castle->money_storage,
-            resource_sprite_count(castle->resources.money, 150),
-            7,
-            10,
+            resource_sprite_count(
+                castle->resources.money, RESOURCE_MONEY_PER_UNIT),
+            RESOURCE_MONEY_UNIT_WIDTH,
+            RESOURCE_MONEY_UNIT_HEIGHT,
             money_sprite,
             origin_x,
             baseline_y,
@@ -1856,9 +1896,10 @@ static void draw_castle_objects(
             slot,
             castle->powder,
             castle->powder_storage,
-            resource_sprite_count(castle->resources.powder, 30),
-            9,
-            9,
+            resource_sprite_count(
+                castle->resources.powder, RESOURCE_POWDER_PER_UNIT),
+            RESOURCE_POWDER_UNIT_WIDTH,
+            RESOURCE_POWDER_UNIT_HEIGHT,
             powder_sprite,
             origin_x,
             baseline_y,
@@ -1871,9 +1912,10 @@ static void draw_castle_objects(
             slot,
             castle->cannonballs,
             castle->cannonball_storage,
-            resource_sprite_count(castle->resources.cannonballs, 1),
-            6,
-            6,
+            resource_sprite_count(
+                castle->resources.cannonballs, RESOURCE_BALLS_PER_UNIT),
+            RESOURCE_BALL_UNIT_WIDTH,
+            RESOURCE_BALL_UNIT_HEIGHT,
             cannonball_sprite,
             origin_x,
             baseline_y,
@@ -1909,6 +1951,176 @@ static short point_in_rectangle(
     }
     return point_x >= rect_x && point_x < rect_x + rect_width
         && point_y >= rect_y && point_y < rect_y + rect_height;
+}
+
+/**
+ * Finds the selected resource area's resize handle under the pointer.
+ *
+ * @param slot Window slot index.
+ * @param castle Castle containing the selected area.
+ * @param origin_x Castle origin X coordinate.
+ * @param baseline_y Castle baseline Y coordinate.
+ * @param mouse_x Pointer X coordinate in screen space.
+ * @param mouse_y Pointer Y coordinate in screen space.
+ * @return Corner index, or -1 when no handle is hit.
+ */
+static short find_selected_resource_corner(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y,
+    short mouse_x,
+    short mouse_y
+)
+{
+    const CastleDataPoint *position;
+    const CastleDataSize *size;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long corner_x[4];
+    long long corner_y[4];
+    size_t index;
+
+    switch (window_selected_object_type[slot])
+    {
+        case CASTLE_OBJECT_MONEY:
+            position = &castle->money;
+            size = &castle->money_storage;
+            break;
+        case CASTLE_OBJECT_POWDER:
+            position = &castle->powder;
+            size = &castle->powder_storage;
+            break;
+        case CASTLE_OBJECT_CANNONBALLS:
+            position = &castle->cannonballs;
+            size = &castle->cannonball_storage;
+            break;
+        default:
+            return -1;
+    }
+
+    if (!castle_data_is_point_set(position))
+    {
+        return -1;
+    }
+
+    left = castle_screen_x(slot, origin_x, position->x);
+    top = castle_screen_y(
+        slot, baseline_y, (long long)position->y + size->height);
+    right = left + castle_scale_value(slot, size->width);
+    bottom = top + castle_scale_value(slot, size->height);
+    corner_x[0] = left;
+    corner_y[0] = bottom;
+    corner_x[1] = right;
+    corner_y[1] = bottom;
+    corner_x[2] = left;
+    corner_y[2] = top;
+    corner_x[3] = right;
+    corner_y[3] = top;
+
+    for (index = 0; index < 4; index++)
+    {
+        long long delta_x = (long long)mouse_x - corner_x[index];
+        long long delta_y = (long long)mouse_y - corner_y[index];
+        if (delta_x * delta_x + delta_y * delta_y
+            <= RESOURCE_CORNER_HIT_RADIUS * RESOURCE_CORNER_HIT_RADIUS)
+        {
+            return (short)index;
+        }
+    }
+
+    return -1;
+}
+
+/**
+ * Draws the four resize markers for the selected resource area.
+ *
+ * @param slot Window slot index.
+ * @param castle Castle containing the selected area.
+ * @param origin_x Castle origin X coordinate.
+ * @param baseline_y Castle baseline Y coordinate.
+ */
+static void draw_resource_resize_handles(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y
+)
+{
+    const CastleDataPoint *position;
+    const CastleDataSize *size;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long corner_x[4];
+    long long corner_y[4];
+    size_t index;
+
+    switch (window_selected_object_type[slot])
+    {
+        case CASTLE_OBJECT_MONEY:
+            position = &castle->money;
+            size = &castle->money_storage;
+            break;
+        case CASTLE_OBJECT_POWDER:
+            position = &castle->powder;
+            size = &castle->powder_storage;
+            break;
+        case CASTLE_OBJECT_CANNONBALLS:
+            position = &castle->cannonballs;
+            size = &castle->cannonball_storage;
+            break;
+        default:
+            return;
+    }
+
+    if (!castle_data_is_point_set(position))
+    {
+        return;
+    }
+
+    left = castle_screen_x(slot, origin_x, position->x);
+    top = castle_screen_y(
+        slot, baseline_y, (long long)position->y + size->height);
+    right = left + castle_scale_value(slot, size->width);
+    bottom = top + castle_scale_value(slot, size->height);
+    corner_x[0] = left;
+    corner_y[0] = bottom;
+    corner_x[1] = right;
+    corner_y[1] = bottom;
+    corner_x[2] = left;
+    corner_y[2] = top;
+    corner_x[3] = right;
+    corner_y[3] = top;
+
+    vswr_mode(vdi_handle, MD_REPLACE);
+    vsf_interior(vdi_handle, FIS_SOLID);
+    vsf_color(vdi_handle, 1);
+    for (index = 0; index < 4; index++)
+    {
+        short marker_rect[4];
+        long long marker_size = window_dragging[slot]
+            && window_drag_resource_corner[slot] == (short)index
+            ? RESOURCE_CORNER_ACTIVE_MARKER_SIZE
+            : RESOURCE_CORNER_MARKER_SIZE;
+        long long half_size = marker_size / 2;
+        if (corner_x[index] - half_size < SHRT_MIN
+            || corner_x[index] + half_size - 1 > SHRT_MAX
+            || corner_y[index] - half_size < SHRT_MIN
+            || corner_y[index] + half_size - 1 > SHRT_MAX)
+        {
+            continue;
+        }
+        marker_rect[0] = (short)(corner_x[index] - half_size);
+        marker_rect[1] = (short)(corner_y[index] - half_size);
+        marker_rect[2] = (short)(corner_x[index] + half_size - 1);
+        marker_rect[3] = (short)(corner_y[index] + half_size - 1);
+        vr_recfl(vdi_handle, marker_rect);
+    }
+    vswr_mode(vdi_handle, MD_XOR);
 }
 
 /**
@@ -2525,6 +2737,7 @@ static void handle_object_click(
     size_t drawing_index;
     short found;
     short inserted_vertex;
+    short resource_corner;
     GRECT edge_marker_rect;
 
     if (!window_has_castle_document[slot]
@@ -2543,13 +2756,23 @@ static void handle_object_click(
     );
     found = 0;
     inserted_vertex = 0;
+    window_drag_resource_corner[slot] = -1;
+
+    resource_corner = find_selected_resource_corner(
+        slot, castle, origin_x, baseline_y, mouse_x, mouse_y);
+    if (resource_corner >= 0)
+    {
+        window_drag_resource_corner[slot] = resource_corner;
+        found = 1;
+    }
 
     /*
      * The hover state is refreshed before click handling. If its edge marker
      * is visible, the click belongs to that marker, even when the pointer is
      * inside or outside the polygon fill.
      */
-    if ((window_selected_object_type[slot] == CASTLE_OBJECT_WALL
+    if (!found
+        && (window_selected_object_type[slot] == CASTLE_OBJECT_WALL
             || window_selected_object_type[slot] == CASTLE_OBJECT_ROOF)
         && window_edge_hover_index[slot] >= 0
         && get_edge_hover_marker_rect(
@@ -2846,14 +3069,20 @@ static void handle_object_click(
             case CASTLE_OBJECT_MONEY:
                 window_drag_original_x[slot] = castle->money.x;
                 window_drag_original_y[slot] = castle->money.y;
+                window_drag_original_width[slot] = castle->money_storage.width;
+                window_drag_original_height[slot] = castle->money_storage.height;
                 break;
             case CASTLE_OBJECT_POWDER:
                 window_drag_original_x[slot] = castle->powder.x;
                 window_drag_original_y[slot] = castle->powder.y;
+                window_drag_original_width[slot] = castle->powder_storage.width;
+                window_drag_original_height[slot] = castle->powder_storage.height;
                 break;
             case CASTLE_OBJECT_CANNONBALLS:
                 window_drag_original_x[slot] = castle->cannonballs.x;
                 window_drag_original_y[slot] = castle->cannonballs.y;
+                window_drag_original_width[slot] = castle->cannonball_storage.width;
+                window_drag_original_height[slot] = castle->cannonball_storage.height;
                 break;
             case CASTLE_OBJECT_WALL:
             case CASTLE_OBJECT_ROOF:
@@ -2916,6 +3145,7 @@ static void handle_object_click(
                 if ((current_button & 1) == 0)
                 {
                     window_dragging[slot] = 0;
+                    window_drag_resource_corner[slot] = -1;
                     window_drag_vertex_index[slot] = -1;
                     /* Free polygon memory if allocated */
                     if (window_drag_original_polygon[slot])
@@ -3239,11 +3469,258 @@ static void draw_selection_highlight(
         }
     }
 
+    if (window_selected_object_type[slot] == CASTLE_OBJECT_MONEY
+        || window_selected_object_type[slot] == CASTLE_OBJECT_POWDER
+        || window_selected_object_type[slot] == CASTLE_OBJECT_CANNONBALLS)
+    {
+        draw_resource_resize_handles(slot, castle, origin_x, baseline_y);
+    }
+
     /* Always restore VDI state before returning */
     vswr_mode(vdi_handle, MD_REPLACE);
     vsf_interior(vdi_handle, FIS_SOLID);
     vsf_color(vdi_handle, 0);
     vsl_type(vdi_handle, 1);
+}
+
+/**
+ * Rounds a castle-coordinate delta to the nearest resource-slot multiple.
+ *
+ * @param delta Unrounded drag delta.
+ * @param step Slot size on this axis.
+ * @return Rounded delta, saturated to the integer coordinate range.
+ */
+static int round_resource_delta(int delta, int step)
+{
+    long long numerator = 2LL * delta + step;
+    long long denominator = 2LL * step;
+    long long steps = numerator / denominator;
+    long long rounded;
+
+    if (numerator < 0 && numerator % denominator != 0)
+    {
+        steps--;
+    }
+    rounded = steps * step;
+    if (rounded > INT_MAX)
+    {
+        return INT_MAX;
+    }
+    if (rounded < INT_MIN)
+    {
+        return INT_MIN;
+    }
+    return (int)rounded;
+}
+
+/**
+ * Resizes the selected resource area in slot increments while retaining capacity.
+ *
+ * @param slot Window slot index.
+ * @param castle Castle whose selected resource area is resized.
+ * @param delta_x Horizontal pointer movement in castle coordinates.
+ * @param delta_y Vertical pointer movement in castle coordinates.
+ * @return Non-zero if the area's position or dimensions changed.
+ */
+static short resize_selected_resource_area(
+    short slot,
+    CastleDataCastle *castle,
+    int delta_x,
+    int delta_y
+)
+{
+    CastleDataPoint *position;
+    CastleDataSize *size;
+    int quantity;
+    int step_x;
+    int step_y;
+    int per_unit;
+    int corner;
+    long long resource_count;
+    long long resized_width;
+    long long resized_height;
+    long long width;
+    long long height;
+    long long max_width;
+    long long max_height;
+    long long columns;
+    long long rows;
+    long long candidate_width[2];
+    long long candidate_height[2];
+    long long candidate_diff[2];
+    long long new_x;
+    long long new_y;
+    short candidate_valid[2];
+    short changed;
+
+    corner = window_drag_resource_corner[slot];
+    if (corner < 0 || corner > 3)
+    {
+        return 0;
+    }
+
+    switch (window_selected_object_type[slot])
+    {
+        case CASTLE_OBJECT_MONEY:
+            position = &castle->money;
+            size = &castle->money_storage;
+            quantity = castle->resources.money;
+            step_x = RESOURCE_MONEY_UNIT_WIDTH;
+            step_y = RESOURCE_MONEY_UNIT_HEIGHT;
+            per_unit = RESOURCE_MONEY_PER_UNIT;
+            break;
+        case CASTLE_OBJECT_POWDER:
+            position = &castle->powder;
+            size = &castle->powder_storage;
+            quantity = castle->resources.powder;
+            step_x = RESOURCE_POWDER_UNIT_WIDTH;
+            step_y = RESOURCE_POWDER_UNIT_HEIGHT;
+            per_unit = RESOURCE_POWDER_PER_UNIT;
+            break;
+        case CASTLE_OBJECT_CANNONBALLS:
+            position = &castle->cannonballs;
+            size = &castle->cannonball_storage;
+            quantity = castle->resources.cannonballs;
+            step_x = RESOURCE_BALL_UNIT_WIDTH;
+            step_y = RESOURCE_BALL_UNIT_HEIGHT;
+            per_unit = RESOURCE_BALLS_PER_UNIT;
+            break;
+        default:
+            return 0;
+    }
+
+    if (!castle_data_is_point_set(position))
+    {
+        return 0;
+    }
+
+    resource_count = quantity <= 0 ? 0
+        : ((long long)quantity + per_unit - 1) / per_unit;
+    delta_x = round_resource_delta(delta_x, step_x);
+    delta_y = round_resource_delta(delta_y, step_y);
+    switch (corner)
+    {
+        case 0:
+            resized_width = (long long)window_drag_original_width[slot] - delta_x;
+            resized_height = (long long)window_drag_original_height[slot] - delta_y;
+            break;
+        case 1:
+            resized_width = (long long)window_drag_original_width[slot] + delta_x;
+            resized_height = (long long)window_drag_original_height[slot] - delta_y;
+            break;
+        case 2:
+            resized_width = (long long)window_drag_original_width[slot] - delta_x;
+            resized_height = (long long)window_drag_original_height[slot] + delta_y;
+            break;
+        default:
+            resized_width = (long long)window_drag_original_width[slot] + delta_x;
+            resized_height = (long long)window_drag_original_height[slot] + delta_y;
+            break;
+    }
+
+    max_width = INT_MAX - INT_MAX % step_x;
+    max_height = INT_MAX - INT_MAX % step_y;
+    width = resized_width < step_x ? step_x : resized_width;
+    height = resized_height < step_y ? step_y : resized_height;
+    width = (width / step_x) * step_x;
+    height = (height / step_y) * step_y;
+    if (width > max_width)
+    {
+        width = max_width;
+    }
+    if (height > max_height)
+    {
+        height = max_height;
+    }
+
+    columns = width / step_x;
+    rows = height / step_y;
+    if (resource_count > 0 && columns * rows < resource_count)
+    {
+        candidate_width[0] = columns * step_x;
+        candidate_height[0] = ((resource_count + columns - 1) / columns) * step_y;
+        candidate_width[1] = ((resource_count + rows - 1) / rows) * step_x;
+        candidate_height[1] = rows * step_y;
+        candidate_valid[0] = candidate_height[0] <= max_height;
+        candidate_valid[1] = candidate_width[1] <= max_width;
+        candidate_diff[0] = candidate_valid[0]
+            ? llabs(candidate_width[0] - width) + llabs(candidate_height[0] - height)
+            : LLONG_MAX;
+        candidate_diff[1] = candidate_valid[1]
+            ? llabs(candidate_width[1] - width) + llabs(candidate_height[1] - height)
+            : LLONG_MAX;
+
+        if (!candidate_valid[0] && !candidate_valid[1])
+        {
+            long long balanced_columns = 1;
+            while (balanced_columns < resource_count / balanced_columns)
+            {
+                balanced_columns++;
+            }
+            rows = (resource_count + balanced_columns - 1) / balanced_columns;
+            width = balanced_columns * step_x;
+            height = rows * step_y;
+        }
+        else if (candidate_diff[0] <= candidate_diff[1])
+        {
+            width = candidate_width[0];
+            height = candidate_height[0];
+        }
+        else
+        {
+            width = candidate_width[1];
+            height = candidate_height[1];
+        }
+    }
+
+    switch (corner)
+    {
+        case 0:
+            new_x = (long long)window_drag_original_x[slot]
+                + window_drag_original_width[slot] - width;
+            new_y = (long long)window_drag_original_y[slot]
+                + window_drag_original_height[slot] - height;
+            break;
+        case 1:
+            new_x = window_drag_original_x[slot];
+            new_y = (long long)window_drag_original_y[slot]
+                + window_drag_original_height[slot] - height;
+            break;
+        case 2:
+            new_x = (long long)window_drag_original_x[slot]
+                + window_drag_original_width[slot] - width;
+            new_y = window_drag_original_y[slot];
+            break;
+        default:
+            new_x = window_drag_original_x[slot];
+            new_y = window_drag_original_y[slot];
+            break;
+    }
+
+    if (new_x < INT_MIN)
+    {
+        new_x = INT_MIN;
+    }
+    else if (new_x > INT_MAX)
+    {
+        new_x = INT_MAX;
+    }
+    if (new_y < INT_MIN)
+    {
+        new_y = INT_MIN;
+    }
+    else if (new_y > INT_MAX)
+    {
+        new_y = INT_MAX;
+    }
+
+    changed = size->width != (int)width || size->height != (int)height
+        || position->x != (int)new_x || position->y != (int)new_y;
+    position->x = (int)new_x;
+    position->y = (int)new_y;
+    size->width = (int)width;
+    size->height = (int)height;
+    return changed;
 }
 
 /**
@@ -3333,29 +3810,34 @@ static short update_object_position(
             break;
 
         case CASTLE_OBJECT_MONEY:
-            if (castle_data_is_point_set(&castle->money))
-            {
-                castle->money.x = window_drag_original_x[slot] + delta_x;
-                castle->money.y = window_drag_original_y[slot] + delta_y;
-                updated = 1;
-            }
-            break;
-
         case CASTLE_OBJECT_POWDER:
-            if (castle_data_is_point_set(&castle->powder))
-            {
-                castle->powder.x = window_drag_original_x[slot] + delta_x;
-                castle->powder.y = window_drag_original_y[slot] + delta_y;
-                updated = 1;
-            }
-            break;
-
         case CASTLE_OBJECT_CANNONBALLS:
-            if (castle_data_is_point_set(&castle->cannonballs))
+            if (window_drag_resource_corner[slot] >= 0)
             {
-                castle->cannonballs.x = window_drag_original_x[slot] + delta_x;
-                castle->cannonballs.y = window_drag_original_y[slot] + delta_y;
-                updated = 1;
+                updated = resize_selected_resource_area(
+                    slot, castle, delta_x, delta_y);
+            }
+            else
+            {
+                CastleDataPoint *position = NULL;
+                if (window_selected_object_type[slot] == CASTLE_OBJECT_MONEY)
+                {
+                    position = &castle->money;
+                }
+                else if (window_selected_object_type[slot] == CASTLE_OBJECT_POWDER)
+                {
+                    position = &castle->powder;
+                }
+                else
+                {
+                    position = &castle->cannonballs;
+                }
+                if (castle_data_is_point_set(position))
+                {
+                    position->x = window_drag_original_x[slot] + delta_x;
+                    position->y = window_drag_original_y[slot] + delta_y;
+                    updated = 1;
+                }
             }
             break;
 

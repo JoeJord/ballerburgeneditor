@@ -23,7 +23,7 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/ui/util/ui_utils.h` | Documents and declares shared UI utility functions. |
 | `src/ui/about_dialog.c` | Retrieves and displays the `DLG_ABOUT` dialog tree. |
 | `src/ui/about_dialog.h` | Declares the About dialog entry point. |
-| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, and implements drag-and-drop for moving castle objects including polygons. |
+| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, and implements drag-and-drop for moving castle objects and resizing resource areas. |
 | `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle existence queries, object selection, mouse-move feedback, and drag handling. |
 | `src/ui/app_resources.c` | Owns the resource filename and load lifecycle, and provides access to resource trees and strings. |
 | `src/ui/app_resources.h` | Declares resource loading, release, and resource-access functions. |
@@ -181,7 +181,10 @@ clear rectangle.
 Inventory amounts are converted to sprite counts as in the game and limited by
 each store's configured dimensions; empty money sacks use a simple solid outer
 contour, empty powder barrels use a sparse pixel raster, and empty cannonballs
-are shown as closed circles. The renderer also draws the castle's wind
+are shown as closed circles. Selecting a resource area draws four corner
+handles; dragging a handle resizes the area in sprite-sized increments while
+keeping the opposite corner fixed and preserving enough slots for its starting
+resources. The renderer also draws the castle's wind
 vane at its DAT position, including the original white clearing area and mast;
 its flag uses a fixed positive wind strength of 15. The toolbar's Previous
 Castle and Next Castle buttons select among all castles in the active DAT
