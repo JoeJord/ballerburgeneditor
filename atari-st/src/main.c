@@ -10,6 +10,7 @@
 #include "document_window.h"
 #include "file_open.h"
 #include "menu.h"
+#include "property_palette.h"
 #include "toolbar.h"
 
 /** Interval in milliseconds for refreshing polygon edge hover feedback. */
@@ -109,6 +110,17 @@ int main(void)
         return 1;
     }
     app_logger_write("Toolbar initialization complete.");
+    app_logger_write("Starting property palette initialization.");
+    if (!property_palette_show())
+    {
+        app_logger_write("Property palette initialization failed; exiting.");
+        toolbar_hide();
+        menu_hide();
+        appl_exit();
+        app_logger_close();
+        return 1;
+    }
+    app_logger_write("Property palette initialization complete.");
     /* Restore the standard application cursor after AES startup. */
     graf_mouse(ARROW, 0);
     running = 1;
@@ -141,21 +153,27 @@ int main(void)
             action = menu_handle_message(message);
             document_window_handle_message(message);
             toolbar_handle_message(message);
+            property_palette_handle_message(message);
         }
         if ((event_flags & MU_BUTTON) && action == MENU_ACTION_NONE)
         {
             action = toolbar_handle_click(mouse_x, mouse_y);
             if (action == MENU_ACTION_NONE)
             {
-                document_window_handle_click(mouse_x, mouse_y);
-                document_window_handle_mouse_move(mouse_x, mouse_y);
+                if (!property_palette_handle_click(mouse_x, mouse_y))
+                {
+                    document_window_handle_click(mouse_x, mouse_y);
+                    document_window_handle_mouse_move(mouse_x, mouse_y);
+                }
             }
         }
         if ((event_flags & MU_KEYBD) && action == MENU_ACTION_NONE)
         {
-            action = menu_handle_key(key, key_state);
+            if (!property_palette_handle_key(key))
+            {
+                action = menu_handle_key(key, key_state);
+            }
         }
-
         switch (action)
         {
             case MENU_ACTION_NEW:
@@ -355,6 +373,10 @@ int main(void)
                 break;
         }
 
+        if (event_flags & (MU_MESAG | MU_BUTTON | MU_KEYBD))
+        {
+            property_palette_refresh();
+        }
         if (!menu_set_close_enabled(document_window_has_open_windows()))
         {
             app_alerts_show(APP_ALERT_CLOSE_MENU_UPDATE_FAILED);
@@ -437,6 +459,7 @@ int main(void)
 
     document_window_shutdown();
     app_logger_write("Document windows shut down.");
+    property_palette_hide();
     toolbar_hide();
     menu_hide();
     app_logger_write("Menu and resources released.");

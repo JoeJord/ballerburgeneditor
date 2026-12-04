@@ -12,11 +12,12 @@
 #include "castle_data.h"
 #include "document_window.h"
 #include "file_open.h"
+#include "property_palette.h"
 #include "util/ui_utils.h"
 #include "toolbar.h"
 
-/** AES has seven application window handles; one is used by the toolbar. */
-#define MAX_DOCUMENT_WINDOWS 6
+/** AES has seven application window handles; toolbar and palette reserve two. */
+#define MAX_DOCUMENT_WINDOWS 5
 /** Maximum formatted window-title length, including the terminating NUL. */
 #define CASTLE_TITLE_BUFFER_SIZE 128
 /** Bounds resource rendering for malformed or unusually large DAT values. */
@@ -288,6 +289,7 @@ static short set_window_title(short handle, const char *title);
 static short set_window_bounds(short handle, const GRECT *bounds);
 static short set_window_top(short handle);
 static short redraw_document_work_area(short slot);
+static short redraw_resource_area(short slot, DocumentResourceKind resource);
 static void closest_point_on_segment(
     long long query_x,
     long long query_y,
@@ -1074,6 +1076,40 @@ static short set_window_title(short handle, const char *title)
     result = wind_set_str(handle, WF_NAME, title);
     screen_update_end();
     return result;
+}
+
+/**
+ * Refreshes the modified marker in a document window's title.
+ *
+ * @param slot Document window slot.
+ */
+static void refresh_modified_window_title(short slot)
+{
+    size_t castle_number;
+    size_t castle_count;
+
+    castle_number = window_has_castle_document[slot]
+        ? window_selected_castles[slot] + 1
+        : 0;
+    castle_count = window_has_castle_document[slot]
+        ? window_documents[slot].castle_count
+        : 0;
+    if (!format_castle_title(
+        slot,
+        window_file_names[slot],
+        castle_number,
+        castle_count,
+        window_titles[slot],
+        sizeof(window_titles[slot])
+    ))
+    {
+        app_logger_write("Unable to format modified document window title.");
+        return;
+    }
+    if (!set_window_title(window_handles[slot], window_titles[slot]))
+    {
+        app_logger_write("Unable to update modified document window title.");
+    }
 }
 
 /**
@@ -4487,7 +4523,13 @@ static short create_document_window(
 
     desktop_y += toolbar_get_height();
     desktop_height -= toolbar_get_height();
+    desktop_width -= property_palette_get_width();
     if (desktop_height <= 0)
+    {
+        app_alerts_show(APP_ALERT_DESKTOP_SIZE_FAILED);
+        return 0;
+    }
+    if (desktop_width <= 0)
     {
         app_alerts_show(APP_ALERT_DESKTOP_SIZE_FAILED);
         return 0;
@@ -4924,6 +4966,266 @@ short document_window_has_castle(void)
     }
 
     return window_documents[slot].castle_count > 0;
+}
+
+/**
+ * Calculates the maximum resource quantity that fits in a storage area.
+ *
+ * @param storage Storage-area dimensions.
+ * @param unit_width Width of one resource slot.
+ * @param unit_height Height of one resource slot.
+ * @param value_per_slot Resource quantity represented by one slot.
+ * @return The capacity, saturated at INT_MAX.
+ */
+static int resource_storage_capacity(
+    const CastleDataSize *storage,
+    int unit_width,
+    int unit_height,
+    int value_per_slot
+)
+{
+    long long slots;
+
+    if (storage->width <= 0 || storage->height <= 0)
+    {
+        return 0;
+    }
+
+    slots = (long long)(storage->width / unit_width)
+        * (storage->height / unit_height);
+    if (slots > INT_MAX / value_per_slot)
+    {
+        return INT_MAX;
+    }
+
+    return (int)(slots * value_per_slot);
+}
+
+/**
+ * Reads the starting resource values of the active castle.
+ *
+ * @param money Receives the starting money.
+ * @param powder Receives the starting powder.
+ * @param cannonballs Receives the starting cannonballs.
+ * @param people Receives the starting people.
+ * @return Non-zero if an active castle was available.
+ */
+short document_window_get_resources(
+    int *money,
+    int *powder,
+    int *cannonballs,
+    int *people
+)
+{
+    short active_handle;
+    short slot;
+    const CastleDataCastle *castle;
+
+    if (!money || !powder || !cannonballs || !people)
+    {
+        app_logger_write("Resource query received a null output pointer.");
+        return 0;
+    }
+
+    *money = 0;
+    *powder = 0;
+    *cannonballs = 0;
+    *people = 0;
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    *money = castle->resources.money;
+    *powder = castle->resources.powder;
+    *cannonballs = castle->resources.cannonballs;
+    *people = castle->resources.people;
+    return 1;
+}
+
+/**
+ * Increments or decrements one active-castle resource value by one.
+ *
+ * @param resource Resource value to change.
+ * @param increase Non-zero to increment; zero to decrement.
+ * @return Non-zero if the resource value changed.
+ */
+short document_window_adjust_resource(
+    DocumentResourceKind resource,
+    short increase
+)
+{
+    short active_handle;
+    short slot;
+    CastleDataCastle *castle;
+    int *value;
+    int maximum;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    switch (resource)
+    {
+        case DOCUMENT_RESOURCE_MONEY:
+            value = &castle->resources.money;
+            maximum = resource_storage_capacity(
+                &castle->money_storage,
+                RESOURCE_MONEY_UNIT_WIDTH,
+                RESOURCE_MONEY_UNIT_HEIGHT,
+                RESOURCE_MONEY_PER_UNIT
+            );
+            break;
+        case DOCUMENT_RESOURCE_POWDER:
+            value = &castle->resources.powder;
+            maximum = resource_storage_capacity(
+                &castle->powder_storage,
+                RESOURCE_POWDER_UNIT_WIDTH,
+                RESOURCE_POWDER_UNIT_HEIGHT,
+                RESOURCE_POWDER_PER_UNIT
+            );
+            break;
+        case DOCUMENT_RESOURCE_CANNONBALLS:
+            value = &castle->resources.cannonballs;
+            maximum = resource_storage_capacity(
+                &castle->cannonball_storage,
+                RESOURCE_BALL_UNIT_WIDTH,
+                RESOURCE_BALL_UNIT_HEIGHT,
+                RESOURCE_BALLS_PER_UNIT
+            );
+            break;
+        case DOCUMENT_RESOURCE_PEOPLE:
+            value = &castle->resources.people;
+            maximum = INT_MAX;
+            break;
+        default:
+            app_logger_write("Invalid resource requested from property palette.");
+            return 0;
+    }
+
+    if (increase)
+    {
+        if (*value < 0 || *value >= maximum)
+        {
+            return 0;
+        }
+        (*value)++;
+    }
+    else
+    {
+        if (*value <= 0)
+        {
+            return 0;
+        }
+        (*value)--;
+    }
+
+    window_modified[slot] = 1;
+    refresh_modified_window_title(slot);
+    property_palette_refresh();
+    if (resource != DOCUMENT_RESOURCE_PEOPLE
+        && !redraw_resource_area(slot, resource))
+    {
+        app_logger_write("Unable to redraw resource storage after changing its value.");
+    }
+    return 1;
+}
+
+/**
+ * Sets one active-castle resource value, redrawing its storage when needed.
+ *
+ * @param resource Resource value to change.
+ * @param value New resource value.
+ * @return Non-zero if the value was valid and applied.
+ */
+short document_window_set_resource(
+    DocumentResourceKind resource,
+    int value
+)
+{
+    short active_handle;
+    short slot;
+    CastleDataCastle *castle;
+    int *current_value;
+    int maximum;
+
+    if (value < 0)
+    {
+        return 0;
+    }
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    switch (resource)
+    {
+        case DOCUMENT_RESOURCE_MONEY:
+            current_value = &castle->resources.money;
+            maximum = resource_storage_capacity(
+                &castle->money_storage,
+                RESOURCE_MONEY_UNIT_WIDTH,
+                RESOURCE_MONEY_UNIT_HEIGHT,
+                RESOURCE_MONEY_PER_UNIT
+            );
+            break;
+        case DOCUMENT_RESOURCE_POWDER:
+            current_value = &castle->resources.powder;
+            maximum = resource_storage_capacity(
+                &castle->powder_storage,
+                RESOURCE_POWDER_UNIT_WIDTH,
+                RESOURCE_POWDER_UNIT_HEIGHT,
+                RESOURCE_POWDER_PER_UNIT
+            );
+            break;
+        case DOCUMENT_RESOURCE_CANNONBALLS:
+            current_value = &castle->resources.cannonballs;
+            maximum = resource_storage_capacity(
+                &castle->cannonball_storage,
+                RESOURCE_BALL_UNIT_WIDTH,
+                RESOURCE_BALL_UNIT_HEIGHT,
+                RESOURCE_BALLS_PER_UNIT
+            );
+            break;
+        case DOCUMENT_RESOURCE_PEOPLE:
+            current_value = &castle->resources.people;
+            maximum = INT_MAX;
+            break;
+        default:
+            app_logger_write("Invalid resource requested from property palette.");
+            return 0;
+    }
+
+    if (value > maximum)
+    {
+        return 0;
+    }
+    if (*current_value == value)
+    {
+        return 1;
+    }
+
+    *current_value = value;
+    window_modified[slot] = 1;
+    refresh_modified_window_title(slot);
+    property_palette_refresh();
+    if (resource != DOCUMENT_RESOURCE_PEOPLE
+        && !redraw_resource_area(slot, resource))
+    {
+        app_logger_write("Unable to redraw resource storage after setting its value.");
+    }
+    return 1;
 }
 
 /**
@@ -6088,6 +6390,132 @@ static short redraw_document_work_area(short slot)
         return 0;
     }
 
+    redraw_window(window_handles[slot], &redraw_area);
+    return 1;
+}
+
+/**
+ * Redraws only the active resource store after its displayed quantity changes.
+ *
+ * The normal castle renderer is clipped to the storage bounds, so overlapping
+ * castle geometry and other objects are restored without repainting the full
+ * document work area.
+ *
+ * @param slot Document window slot.
+ * @param resource Resource store that changed.
+ * @return Non-zero if the affected area was redrawn or no longer visible.
+ */
+static short redraw_resource_area(short slot, DocumentResourceKind resource)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    short padding;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long work_right;
+    long long work_bottom;
+    long long origin_x;
+    long long baseline_y;
+    CastleDataPoint *position;
+    CastleDataSize *storage;
+    CastleDataCastle *castle;
+    GRECT redraw_area;
+
+    if (slot < 0 || slot >= MAX_DOCUMENT_WINDOWS
+        || !window_handles[slot]
+        || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    switch (resource)
+    {
+        case DOCUMENT_RESOURCE_MONEY:
+            position = &castle->money;
+            storage = &castle->money_storage;
+            break;
+        case DOCUMENT_RESOURCE_POWDER:
+            position = &castle->powder;
+            storage = &castle->powder_storage;
+            break;
+        case DOCUMENT_RESOURCE_CANNONBALLS:
+            position = &castle->cannonballs;
+            storage = &castle->cannonball_storage;
+            break;
+        default:
+            app_logger_write("Invalid resource store requested for redraw.");
+            return 0;
+    }
+
+    if (!castle_data_is_point_set(position)
+        || storage->width <= 0 || storage->height <= 0)
+    {
+        return 1;
+    }
+    if (!wind_get(
+        window_handles[slot],
+        WF_WORKXYWH,
+        &work_x,
+        &work_y,
+        &work_width,
+        &work_height
+    ))
+    {
+        app_logger_write("Unable to get document work area for resource redraw.");
+        return 0;
+    }
+
+    origin_x = calculate_castle_origin_x(
+        slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(
+        slot, work_y, work_height, castle);
+    left = castle_screen_x(slot, origin_x, position->x);
+    top = castle_screen_y(
+        slot,
+        baseline_y,
+        (long long)position->y + storage->height
+    ) + 1;
+    right = left + castle_scale_value(slot, storage->width);
+    bottom = top + castle_scale_value(slot, storage->height);
+    padding = RESOURCE_CORNER_MARKER_SIZE / 2 + 1;
+    left -= padding;
+    top -= padding;
+    right += padding;
+    bottom += padding;
+
+    work_right = (long long)work_x + work_width - 1;
+    work_bottom = (long long)work_y + work_height - 1;
+    if (left < work_x)
+    {
+        left = work_x;
+    }
+    if (top < work_y)
+    {
+        top = work_y;
+    }
+    if (right > work_right)
+    {
+        right = work_right;
+    }
+    if (bottom > work_bottom)
+    {
+        bottom = work_bottom;
+    }
+    if (left > right || top > bottom)
+    {
+        return 1;
+    }
+
+    redraw_area.g_x = (short)left;
+    redraw_area.g_y = (short)top;
+    redraw_area.g_w = (short)(right - left + 1);
+    redraw_area.g_h = (short)(bottom - top + 1);
     redraw_window(window_handles[slot], &redraw_area);
     return 1;
 }

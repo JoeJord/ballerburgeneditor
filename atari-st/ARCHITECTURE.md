@@ -19,12 +19,14 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/ui/menu.h` | Declares the menu action contract and menu state update functions used by the application event loop. |
 | `src/ui/toolbar.c` | Displays the fixed toolbar below the menu using its RSC free images, and maps clicks to application actions. |
 | `src/ui/toolbar.h` | Declares toolbar lifecycle, input, and layout functions. |
+| `src/ui/property_palette.c` | Displays the fixed, non-closable resource palette beside document windows, redraws the active castle's starting resources, and handles +/- adjustments. |
+| `src/ui/property_palette.h` | Declares property-palette lifecycle, layout, redraw, and click functions. |
 | `src/ui/util/ui_utils.c` | Provides shared UI utility functions, including nested GEM screen-update locks and mouse-cursor visibility coordination. |
 | `src/ui/util/ui_utils.h` | Documents and declares shared UI utility functions. |
 | `src/ui/about_dialog.c` | Retrieves and displays the `DLG_ABOUT` dialog tree. |
 | `src/ui/about_dialog.h` | Declares the About dialog entry point. |
-| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, and implements drag-and-drop for moving castle objects and resizing resource areas. |
-| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle existence queries, object selection, mouse-move feedback, and drag handling. |
+| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, implements drag-and-drop for moving castle objects and resizing resource areas, and changes starting resource values. |
+| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle and resource queries, object selection, mouse-move feedback, and drag handling. |
 | `src/ui/app_resources.c` | Owns the resource filename and load lifecycle, and provides access to resource trees and strings. |
 | `src/ui/app_resources.h` | Declares resource loading, release, and resource-access functions. |
 | `src/ui/app_alerts.c` | Resolves alert fallbacks to RSC free strings when available and displays them through AES. |
@@ -32,7 +34,7 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/util/app_logger.c` | Appends application events and alerts to `BALLERED.LOG`. |
 | `src/util/app_logger.h` | Declares application log lifecycle and write functions. |
 | `src/BALLERED.RSC` | GEM resource containing the menu and About dialog trees, object layouts, flags, and labels. |
-| `src/BALLERED.h` | Generated resource IDs included by C code (`MAIN`, `DLG_ABOUT`, and dialog object IDs). |
+| `src/BALLERED.h` | Generated resource IDs included by C code (`MAIN`, `DLG_ABOUT`, dialog object IDs, and property palette free strings). |
 | `src/BALLERED.HRD` | Resource-editor hierarchy metadata; not loaded by the application at runtime. |
 
 `main.c` does not know menu object indices or dialog text. The menu module does
@@ -53,9 +55,17 @@ then invokes the corresponding feature module.
    File actions and Quit objects are selectable, and installs the tree with
    `menu_bar()`.
    `toolbar_show()` then opens a fixed toolbar directly below the menu bar.
+   `property_palette_show()` opens the fixed, borderless property palette below
+   the toolbar at the right edge. Its window has no close or move controls;
+   document windows are constrained to the remaining left-side work area.
+   The property palette reads its title, four property labels, and +/- button
+   labels from free strings 4-10 in `BALLERED.RSC` (`MSG_PROP_TITLE`,
+   `MSG_PROP_MONEY`, `MSG_PROP_POWDER`, `MSG_PROP_BALLS`, `MSG_PROP_PEOPLE`,
+   `MSG_PROP_DEC`, and `MSG_PROP_INC`). Startup fails explicitly if one is
+   missing.
    `main()` restores the standard arrow cursor with `graf_mouse()`, since the
    application cursor is startup state rather than menu behavior.
-4. `evnt_multi()` waits for AES messages, toolbar mouse clicks, keyboard
+4. `evnt_multi()` waits for AES messages, toolbar and property-palette mouse clicks, keyboard
    events, and a 50 ms mouse-hover refresh timer. The timer lets the document
    window update a selected polygon's edge marker while the pointer moves; the
    marker appears at the nearest point on an edge when the pointer is within
@@ -63,6 +73,17 @@ then invokes the corresponding feature module.
    repaint only the previous and current marker rectangles, padded by two
    pixels on each side, through the normal clipped renderer. This avoids
    full-window redraw flicker and clears small rasterization artifacts.
+   The property palette displays the active castle's money, powder,
+   cannonball, and people values. Its +/- buttons update the active castle,
+   refresh the palette before redrawing the castle, and mark the document
+   modified. Money, powder, and cannonball values respect their storage area's
+   capacity and redraw only that store's clipped screen region, restoring any
+   overlapping castle geometry and objects; changing people does not redraw
+   the castle. Clicking a value field keeps the current value visible; typing
+   a digit replaces it, Backspace edits it, Enter applies a non-negative
+   integer, and Escape cancels. Storage-backed values above their capacity are
+   rejected. Changing a resource also refreshes the document title's modified
+   marker.
    Clicking while the marker is active inserts a polygon vertex at the
    marker's projected edge position before normal object hit-testing, so
    polygon fill hit-tests cannot select, deselect, or start dragging instead.
@@ -104,25 +125,27 @@ then invokes the corresponding feature module.
    only when the active document contains at least one castle. Add Castle is
    enabled when at least one document window is open.
 6. On shutdown, `document_window_shutdown()` closes all remaining document
-   windows and its VDI virtual workstation. Then `toolbar_hide()` closes the
+   windows and its VDI virtual workstation. Then `property_palette_hide()`
+   closes the palette and its VDI workstation, `toolbar_hide()` closes the
    toolbar and its VDI workstation, `menu_hide()` removes the menu bar and
    releases the resource through `app_resources_release()`, and `main()` calls
    `appl_exit()`.
 
 Selecting File > New creates a blank, white document window titled using the
 `MSG_DOC_UNTITLED` string from the loaded resource.
-Up to six document windows can be opened alongside the toolbar, within AES's
-seven application-window-handle limit. File > New and File > Open are disabled
-at capacity and enabled again when a window closes. Each window can be moved,
-resized, maximized/restored with the Fuller box, and closed independently.
+Up to five document windows can be opened alongside the toolbar and property
+palette, within AES's seven application-window-handle limit. File > New and
+File > Open are disabled at capacity and enabled again when a window closes.
+Each window can be moved, resized, maximized/restored with the Fuller box, and
+closed independently.
 Open DAT documents retain their parsed castle models for
 the lifetime of their windows; their work areas show the number of loaded
 castles. The toolbar is a fixed, borderless GEM window immediately
 below the menu bar, with buttons for Quit, New, Open, and Info. File > Close is
 available only from the menu. The toolbar gets its icons from the `IC_QUIT`,
 `IC_FILE_NEW`, `IC_FILE_OPEN`, and `IC_ABOUT` free-image resources. Document
-windows are confined to the desktop below the toolbar, including their maximize
-bounds. Toolbar icons have no individual frames; each 16x16 image is centered
+windows are confined to the left desktop region below the toolbar, including
+their maximize bounds. Toolbar icons have no individual frames; each 16x16 image is centered
 within a 20x20 button area. The toolbar provides Quit, New, Open, Previous
 Castle, Next Castle, any resource-defined editing actions, and Info actions, in
 that order. Castle navigation applies to the most recently activated document

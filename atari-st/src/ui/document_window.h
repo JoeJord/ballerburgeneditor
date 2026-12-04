@@ -16,6 +16,21 @@ typedef enum
 } DocumentCastleNavigation;
 
 /**
+ * Resource value displayed in the property palette.
+ */
+typedef enum
+{
+    /** Starting money resource value. */
+    DOCUMENT_RESOURCE_MONEY,
+    /** Starting powder resource value. */
+    DOCUMENT_RESOURCE_POWDER,
+    /** Starting cannonball resource value. */
+    DOCUMENT_RESOURCE_CANNONBALLS,
+    /** Starting people resource value. */
+    DOCUMENT_RESOURCE_PEOPLE
+} DocumentResourceKind;
+
+/**
  * Creates and opens a new blank document window.
  *
  * @return Non-zero if the window was created and opened successfully.
@@ -73,6 +88,54 @@ short document_window_has_capacity(void);
  * @return Non-zero if the active document window has a castle.
  */
 short document_window_has_castle(void);
+
+/**
+ * Reads the starting resource values of the active castle.
+ *
+ * Missing active castles produce zero values and a false result.
+ *
+ * @param money Receives the starting money.
+ * @param powder Receives the starting powder.
+ * @param cannonballs Receives the starting cannonballs.
+ * @param people Receives the starting people.
+ * @return Non-zero if an active castle was available.
+ */
+short document_window_get_resources(
+    int *money,
+    int *powder,
+    int *cannonballs,
+    int *people
+);
+
+/**
+ * Increments or decrements one active-castle resource value by one.
+ *
+ * Values remain non-negative and storage-backed resources cannot exceed
+ * the capacity of their corresponding storage area.
+ *
+ * @param resource Resource value to change.
+ * @param increase Non-zero to increment; zero to decrement.
+ * @return Non-zero if the resource value changed.
+ */
+short document_window_adjust_resource(
+    DocumentResourceKind resource,
+    short increase
+);
+
+/**
+ * Sets one active-castle resource value.
+ *
+ * Values must be non-negative and storage-backed resources cannot exceed
+ * the capacity of their corresponding storage area.
+ *
+ * @param resource Resource value to change.
+ * @param value New resource value.
+ * @return Non-zero if the value was valid and applied.
+ */
+short document_window_set_resource(
+    DocumentResourceKind resource,
+    int value
+);
 
 /**
  * Checks whether the active castle has a throne.
