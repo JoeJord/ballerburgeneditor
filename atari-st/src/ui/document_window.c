@@ -4586,6 +4586,7 @@ static short create_document_window(
 short document_window_create(void)
 {
     const char *title;
+    CastleDataDocument document;
 
     app_logger_write("Creating an untitled document window.");
     title = app_resources_get_string(MSG_DOC_UNTITLED);
@@ -4595,7 +4596,22 @@ short document_window_create(void)
         return 0;
     }
 
-    return create_document_window(title, 0, 0);
+    document.castles = 0;
+    document.castle_count = 0;
+    if (!castle_data_add_castle(&document))
+    {
+        app_logger_write("Failed to add empty castle to new document.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        return 0;
+    }
+
+    if (!create_document_window(title, title, &document))
+    {
+        castle_data_document_destroy(&document);
+        return 0;
+    }
+
+    return 1;
 }
 
 /**
