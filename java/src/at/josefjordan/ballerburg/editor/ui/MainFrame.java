@@ -482,10 +482,15 @@ public class MainFrame extends HGBaseFrame {
 
     @Override
     public int onFileNew() {
-        CastleDocument document = new CastleDocument(List.of());
+        CastleDocument.Point absent = CastleDocument.Point.unset();
+        CastleDocument.Size emptySize = new CastleDocument.Size(0, 0);
+        CastleDocument.Castle emptyCastle = new CastleDocument.Castle(
+                0, List.of(), absent, absent, absent, absent, absent,
+                emptySize, emptySize, emptySize, new CastleDocument.Resources(0, 0, 0, 0),
+                List.of(0, 0, 0, 0), List.of());
+        CastleDocument document = new CastleDocument(List.of(emptyCastle));
         editorPanel.setDocument(document);
-        editorPanel.addCastle();
-        documentHistory.reset(editorPanel.getDocument());
+        documentHistory.reset(document);
         return 0;
     }
 
