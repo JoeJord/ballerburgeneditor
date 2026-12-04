@@ -145,6 +145,20 @@ short document_window_has_powder(void);
 short document_window_add_powder_storage(void);
 
 /**
+ * Checks whether the active castle has cannonball storage.
+ *
+ * @return Non-zero if the active castle has cannonball storage set.
+ */
+short document_window_has_cannonballs(void);
+
+/**
+ * Adds cannonball storage to the active castle at position (0, 0) with resource unit size.
+ *
+ * @return Non-zero if the cannonball storage was added successfully.
+ */
+short document_window_add_cannonball_storage(void);
+
+/**
  * Checks whether the active document has unsaved changes.
  *
  * @return Non-zero if the active document has been modified.

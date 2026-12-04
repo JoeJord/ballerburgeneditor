@@ -243,6 +243,7 @@ int main(void)
 
             case MENU_ACTION_ADD_BALL_STORAGE:
                 app_logger_write("Edit action requested: add cannonball storage.");
+                document_window_add_cannonball_storage();
                 break;
 
             case MENU_ACTION_ADD_CANNON:
@@ -408,6 +409,12 @@ int main(void)
         ))
         {
             app_logger_write("Unable to update add powder menu item.");
+        }
+        if (!menu_set_add_cannonball_enabled(
+            document_window_has_castle() && !document_window_has_cannonballs()
+        ))
+        {
+            app_logger_write("Unable to update add cannonball menu item.");
         }
         if (!menu_set_add_cannon_enabled(
             document_window_has_castle()
