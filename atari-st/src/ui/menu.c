@@ -89,6 +89,10 @@ static short add_cannonball_enabled;
 static short add_cannon_enabled;
 /** Current enabled state of the Add Wind Vane menu item. */
 static short add_wind_vane_enabled;
+/** Current enabled state of the Add Wall menu item. */
+static short add_wall_enabled;
+/** Current enabled state of the Add Roof menu item. */
+static short add_roof_enabled;
 /** Current enabled state of the Zoom In menu item. */
 static short zoom_in_enabled;
 /** Current enabled state of the Zoom Out menu item. */
@@ -160,6 +164,8 @@ short menu_show(void)
     add_throne_enabled = -1;
     add_cannon_enabled = -1;
     add_wind_vane_enabled = -1;
+    add_wall_enabled = -1;
+    add_roof_enabled = -1;
     zoom_in_enabled = -1;
     zoom_out_enabled = -1;
     if (!menu_set_castle_navigation_enabled(0, 0))
@@ -208,6 +214,8 @@ short menu_show(void)
     add_money_enabled = 0;
     add_powder_enabled = 0;
     add_cannonball_enabled = 0;
+    add_wall_enabled = 0;
+    add_roof_enabled = 0;
     zoom_in_enabled = 0;
     zoom_out_enabled = 0;
     zoom_levels_enabled = 0;
@@ -271,6 +279,8 @@ void menu_hide(void)
     add_powder_enabled = 0;
     add_cannonball_enabled = 0;
     add_wind_vane_enabled = 0;
+    add_wall_enabled = 0;
+    add_roof_enabled = 0;
     zoom_in_enabled = 0;
     zoom_out_enabled = 0;
     zoom_levels_enabled = 0;
@@ -712,6 +722,66 @@ short menu_set_add_wind_vane_enabled(short enabled)
         new_state
             ? "Add Wind Vane menu item enabled."
             : "Add Wind Vane menu item disabled."
+    );
+    return 1;
+}
+
+/**
+ * Enables or disables the Add Wall menu item.
+ *
+ * @param enabled Non-zero to enable the item.
+ * @return Non-zero if AES updated the menu item successfully.
+ */
+short menu_set_add_wall_enabled(short enabled)
+{
+    short new_state;
+
+    new_state = enabled != 0;
+    if (new_state == add_wall_enabled)
+    {
+        return 1;
+    }
+
+    if (!menu_ienable(menu_tree, MENU_WALL_ADD, new_state))
+    {
+        return 0;
+    }
+
+    add_wall_enabled = new_state;
+    app_logger_write(
+        new_state
+            ? "Add Wall menu item enabled."
+            : "Add Wall menu item disabled."
+    );
+    return 1;
+}
+
+/**
+ * Enables or disables the Add Roof menu item.
+ *
+ * @param enabled Non-zero to enable the item.
+ * @return Non-zero if AES updated the menu item successfully.
+ */
+short menu_set_add_roof_enabled(short enabled)
+{
+    short new_state;
+
+    new_state = enabled != 0;
+    if (new_state == add_roof_enabled)
+    {
+        return 1;
+    }
+
+    if (!menu_ienable(menu_tree, MENU_ROOF_ADD, new_state))
+    {
+        return 0;
+    }
+
+    add_roof_enabled = new_state;
+    app_logger_write(
+        new_state
+            ? "Add Roof menu item enabled."
+            : "Add Roof menu item disabled."
     );
     return 1;
 }

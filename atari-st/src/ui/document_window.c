@@ -86,6 +86,19 @@ enum
     CASTLE_OBJECT_ROOF = 8 /**< Roof polygon. */
 };
 
+enum
+{
+    CASTLE_FILL_STYLE_PATTERN = 2, /**< VDI pattern fill used by editor polygons. */
+    CASTLE_FILL_INDEX_MASONRY = 9, /**< BALLER.DAT fill index for wall polygons. */
+    CASTLE_FILL_INDEX_ROOF = 11 /**< BALLER.DAT fill index for roof polygons. */
+};
+
+enum
+{
+    ASCII_ENTER = 13, /**< ASCII code for Enter key. */
+    ASCII_ESCAPE = 27 /**< ASCII code for Escape key. */
+};
+
 /** Original king sprite drawing stream from BALLER2.C. */
 static const short king_sprite[] = {
     -2, 2, 2, 8, 3, 5, 12, 8, 12, 12, 16, 12, 17, 14, 15, 15, 15, 17,
@@ -143,6 +156,14 @@ static short window_modified[MAX_DOCUMENT_WINDOWS];
 static short window_selected_object_type[MAX_DOCUMENT_WINDOWS];
 /** Index of selected object (for cannons, polygons, etc.) in each document window. */
 static size_t window_selected_object_index[MAX_DOCUMENT_WINDOWS];
+/** Polygon category being interactively created, or CASTLE_OBJECT_NONE. */
+static short window_polygon_creation_type[MAX_DOCUMENT_WINDOWS];
+/** Vertices entered for a polygon that has not yet been committed. */
+static CastleDataPoint *window_polygon_creation_points[MAX_DOCUMENT_WINDOWS];
+/** Number of vertices entered for each polygon in progress. */
+static size_t window_polygon_creation_point_count[MAX_DOCUMENT_WINDOWS];
+/** Allocated capacity of each polygon's in-progress vertex array. */
+static size_t window_polygon_creation_point_capacity[MAX_DOCUMENT_WINDOWS];
 /** Whether an object is currently being dragged in each document window. */
 static short window_dragging[MAX_DOCUMENT_WINDOWS];
 /** Active resource-area resize corner (bottom-left 0, bottom-right 1, top-left 2, top-right 3). */
@@ -322,6 +343,20 @@ static short find_edge_index_for_hover(
     short work_height
 );
 static short insert_polygon_vertex(short slot, short edge_index, int new_x, int new_y);
+static void clear_polygon_creation(short slot);
+static short append_polygon_creation_point(
+    short slot,
+    short mouse_x,
+    short mouse_y,
+    long long origin_x,
+    long long baseline_y
+);
+static short commit_polygon_creation(short slot);
+static void draw_polygon_creation(
+    short slot,
+    long long origin_x,
+    long long baseline_y
+);
 short document_window_handle_mouse_move(short x, short y);
 
 /** Bounds of all castle geometry and positioned objects in castle coordinates. */
@@ -2794,6 +2829,17 @@ static void handle_object_click(
     inserted_vertex = 0;
     window_drag_resource_corner[slot] = -1;
 
+    if (window_polygon_creation_type[slot] != CASTLE_OBJECT_NONE)
+    {
+        if (!append_polygon_creation_point(
+                slot, mouse_x, mouse_y, origin_x, baseline_y))
+        {
+            app_logger_write("Unable to add polygon vertex.");
+            app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        }
+        return;
+    }
+
     resource_corner = find_selected_resource_corner(
         slot, castle, origin_x, baseline_y, mouse_x, mouse_y);
     if (resource_corner >= 0)
@@ -2963,9 +3009,16 @@ static void handle_object_click(
     /* Check drawing polygons (walls and roofs) */
     if (!found)
     {
+        int fill_index = CASTLE_FILL_INDEX_MASONRY;
+
         for (drawing_index = 0; drawing_index < castle->drawing_count; drawing_index++)
         {
             const CastleDataDrawing *drawing = &castle->drawing[drawing_index];
+            if (drawing->type == CASTLE_DATA_DRAW_FILL_STYLE)
+            {
+                fill_index = drawing->value.fill_style.index;
+                continue;
+            }
             if (drawing->type == CASTLE_DATA_DRAW_POLYGON)
             {
                 if (point_in_polygon(
@@ -2976,9 +3029,10 @@ static void handle_object_click(
                     baseline_y
                 ))
                 {
-                    /* Distinguish between wall and roof based on fill style */
-                    /* This is a simplified approach - could be refined */
-                    window_selected_object_type[slot] = CASTLE_OBJECT_WALL;
+                    window_selected_object_type[slot] =
+                        fill_index == CASTLE_FILL_INDEX_ROOF
+                            ? CASTLE_OBJECT_ROOF
+                            : CASTLE_OBJECT_WALL;
                     window_selected_object_index[slot] = drawing_index;
                     app_logger_write("Polygon selected");
                     found = 1;
@@ -4070,6 +4124,368 @@ static void draw_castle(
 }
 
 /**
+ * Releases the uncommitted polygon state for one document window.
+ *
+ * @param slot Document-window slot.
+ */
+static void clear_polygon_creation(short slot)
+{
+    short was_active;
+
+    was_active = window_polygon_creation_type[slot] != CASTLE_OBJECT_NONE;
+    free(window_polygon_creation_points[slot]);
+    window_polygon_creation_points[slot] = 0;
+    window_polygon_creation_point_count[slot] = 0;
+    window_polygon_creation_point_capacity[slot] = 0;
+    window_polygon_creation_type[slot] = CASTLE_OBJECT_NONE;
+    if (was_active)
+    {
+        graf_mouse(ARROW, NULL);
+        redraw_document_work_area(slot);
+    }
+}
+
+/**
+ * Cancels any active polygon creation in all document windows.
+ */
+void document_window_cancel_polygon_creation(void)
+{
+    short index;
+
+    for (index = 0; index < MAX_DOCUMENT_WINDOWS; index++)
+    {
+        if (window_polygon_creation_type[index] != CASTLE_OBJECT_NONE)
+        {
+            clear_polygon_creation(index);
+            app_logger_write("Polygon creation cancelled.");
+        }
+    }
+}
+
+/**
+ * Appends the clicked canvas position to the active polygon preview.
+ *
+ * @param slot Document-window slot.
+ * @param mouse_x Click X coordinate in screen space.
+ * @param mouse_y Click Y coordinate in screen space.
+ * @param origin_x Castle origin in screen space.
+ * @param baseline_y Castle baseline in screen space.
+ * @return Non-zero if the point was added.
+ */
+static short append_polygon_creation_point(
+    short slot,
+    short mouse_x,
+    short mouse_y,
+    long long origin_x,
+    long long baseline_y
+)
+{
+    size_t capacity;
+    CastleDataPoint *points;
+
+    if (window_polygon_creation_point_count[slot] >= (size_t)SHRT_MAX - 1)
+    {
+        app_logger_write("Polygon creation reached the maximum supported vertex count.");
+        return 1;
+    }
+
+    if (window_polygon_creation_point_count[slot]
+        == window_polygon_creation_point_capacity[slot])
+    {
+        capacity = window_polygon_creation_point_capacity[slot]
+            ? window_polygon_creation_point_capacity[slot] * 2
+            : 8;
+        if (capacity > (size_t)SHRT_MAX - 1)
+        {
+            capacity = (size_t)SHRT_MAX - 1;
+        }
+        if (capacity < window_polygon_creation_point_capacity[slot]
+            || capacity > ((size_t)-1) / sizeof(*points))
+        {
+            app_logger_write("Polygon creation vertex storage size overflow.");
+            return 0;
+        }
+        points = (CastleDataPoint *)realloc(
+            window_polygon_creation_points[slot],
+            capacity * sizeof(*points)
+        );
+        if (!points)
+        {
+            return 0;
+        }
+        window_polygon_creation_points[slot] = points;
+        window_polygon_creation_point_capacity[slot] = capacity;
+    }
+
+    points = window_polygon_creation_points[slot];
+    points[window_polygon_creation_point_count[slot]].x =
+        castle_delta_from_screen(slot, (long long)mouse_x - origin_x);
+    points[window_polygon_creation_point_count[slot]].y =
+        castle_delta_from_screen(slot, baseline_y - mouse_y);
+    window_polygon_creation_point_count[slot]++;
+
+    if (!redraw_document_work_area(slot))
+    {
+        app_logger_write("Unable to redraw polygon creation preview.");
+    }
+    return 1;
+}
+
+/**
+ * Returns the BALLER.DAT fill index used for a newly created polygon.
+ *
+ * @param polygon_type Wall or roof object type.
+ * @return Masonry or roof fill index.
+ */
+static int polygon_fill_index(short polygon_type)
+{
+    return polygon_type == CASTLE_OBJECT_ROOF
+        ? CASTLE_FILL_INDEX_ROOF
+        : CASTLE_FILL_INDEX_MASONRY;
+}
+
+/**
+ * Appends a polygon using its requested fill while preserving the previous
+ * drawing mode for following commands.
+ *
+ * @param castle Castle receiving the polygon.
+ * @param polygon_type Wall or roof object type.
+ * @param points Polygon vertices transferred to the castle on success.
+ * @param point_count Number of polygon vertices.
+ * @param polygon_index Receives the drawing-command index of the polygon.
+ * @return Non-zero if the drawing commands were appended.
+ */
+static short append_created_polygon(
+    CastleDataCastle *castle,
+    short polygon_type,
+    CastleDataPoint *points,
+    size_t point_count,
+    size_t *polygon_index
+)
+{
+    size_t index;
+    size_t new_count;
+    size_t command_index;
+    short fill_mode;
+    CastleDataDrawing *drawing;
+    CastleDataDrawing *new_drawing;
+
+    fill_mode = 1;
+    for (index = 0; index < castle->drawing_count; index++)
+    {
+        if (castle->drawing[index].type == CASTLE_DATA_DRAW_TOGGLE_MODE)
+        {
+            fill_mode = !fill_mode;
+        }
+    }
+
+    new_count = castle->drawing_count + (fill_mode ? 2 : 4);
+    if (new_count < castle->drawing_count
+        || new_count > ((size_t)-1) / sizeof(*new_drawing))
+    {
+        return 0;
+    }
+    new_drawing = (CastleDataDrawing *)malloc(
+        new_count * sizeof(*new_drawing)
+    );
+    if (!new_drawing)
+    {
+        return 0;
+    }
+    if (castle->drawing_count > 0)
+    {
+        memcpy(
+            new_drawing,
+            castle->drawing,
+            castle->drawing_count * sizeof(*new_drawing)
+        );
+    }
+
+    command_index = castle->drawing_count;
+    if (!fill_mode)
+    {
+        new_drawing[command_index].type = CASTLE_DATA_DRAW_TOGGLE_MODE;
+        command_index++;
+    }
+    new_drawing[command_index].type = CASTLE_DATA_DRAW_FILL_STYLE;
+    new_drawing[command_index].value.fill_style.style = CASTLE_FILL_STYLE_PATTERN;
+    new_drawing[command_index].value.fill_style.index =
+        polygon_fill_index(polygon_type);
+    command_index++;
+    *polygon_index = command_index;
+    new_drawing[command_index].type = CASTLE_DATA_DRAW_POLYGON;
+    new_drawing[command_index].value.polygon.points = points;
+    new_drawing[command_index].value.polygon.point_count = point_count;
+    command_index++;
+    if (!fill_mode)
+    {
+        new_drawing[command_index].type = CASTLE_DATA_DRAW_TOGGLE_MODE;
+        command_index++;
+    }
+
+    drawing = castle->drawing;
+    castle->drawing = new_drawing;
+    castle->drawing_count = command_index;
+    free(drawing);
+    return 1;
+}
+
+/**
+ * Commits the in-progress polygon if it has enough vertices.
+ *
+ * @param slot Document-window slot.
+ * @return Non-zero if creation was completed or handled.
+ */
+static short commit_polygon_creation(short slot)
+{
+    CastleDataCastle *castle;
+    size_t polygon_index;
+
+    if (window_polygon_creation_point_count[slot] < 3)
+    {
+        app_logger_write("Polygon creation needs at least three vertices.");
+        return 1;
+    }
+
+    if (!window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        clear_polygon_creation(slot);
+        return 1;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    if (!append_created_polygon(
+            castle,
+            window_polygon_creation_type[slot],
+            window_polygon_creation_points[slot],
+            window_polygon_creation_point_count[slot],
+            &polygon_index))
+    {
+        app_logger_write("Unable to append the created polygon to castle data.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        return 1;
+    }
+
+    window_polygon_creation_points[slot] = 0;
+    window_polygon_creation_point_count[slot] = 0;
+    window_polygon_creation_point_capacity[slot] = 0;
+    window_selected_object_type[slot] = window_polygon_creation_type[slot];
+    window_selected_object_index[slot] = polygon_index;
+    window_polygon_creation_type[slot] = CASTLE_OBJECT_NONE;
+    window_modified[slot] = 1;
+    update_castle_scroll_state(slot);
+    refresh_modified_window_title(slot);
+    graf_mouse(ARROW, NULL);
+    if (!redraw_document_work_area(slot))
+    {
+        app_logger_write("Unable to redraw castle after adding polygon.");
+    }
+    app_logger_write("Polygon added to castle.");
+    return 1;
+}
+
+/**
+ * Draws the in-progress polygon outline and vertex markers.
+ *
+ * @param slot Document-window slot.
+ * @param origin_x Castle origin in screen space.
+ * @param baseline_y Castle baseline in screen space.
+ */
+static void draw_polygon_creation(
+    short slot,
+    long long origin_x,
+    long long baseline_y
+)
+{
+    size_t index;
+    size_t point_count;
+    CastleDataPoint *points;
+    short segment[4];
+    short marker[4];
+    long long screen_x;
+    long long screen_y;
+
+    if (window_polygon_creation_type[slot] == CASTLE_OBJECT_NONE)
+    {
+        return;
+    }
+
+    point_count = window_polygon_creation_point_count[slot];
+    points = window_polygon_creation_points[slot];
+    vswr_mode(vdi_handle, MD_ERASE);
+    vsf_interior(vdi_handle, CASTLE_FILL_STYLE_PATTERN);
+    vsf_color(vdi_handle, 1);
+    vsf_style(vdi_handle, (short)polygon_fill_index(
+        window_polygon_creation_type[slot]));
+
+    if (point_count >= 3)
+    {
+        short *polygon_points;
+        size_t point_index;
+        
+        polygon_points = (short *)malloc(point_count * 2 * sizeof(short));
+        if (polygon_points != NULL)
+        {
+            for (point_index = 0; point_index < point_count; point_index++)
+            {
+                screen_x = castle_screen_x(slot, origin_x, points[point_index].x);
+                screen_y = castle_screen_y(slot, baseline_y, points[point_index].y);
+                if (screen_x >= SHRT_MIN && screen_x <= SHRT_MAX
+                    && screen_y >= SHRT_MIN && screen_y <= SHRT_MAX)
+                {
+                    polygon_points[point_index * 2] = (short)screen_x;
+                    polygon_points[point_index * 2 + 1] = (short)screen_y;
+                }
+                else
+                {
+                    polygon_points[point_index * 2] = 0;
+                    polygon_points[point_index * 2 + 1] = 0;
+                }
+            }
+            v_fillarea(vdi_handle, (short)point_count, polygon_points);
+            free(polygon_points);
+        }
+    }
+    
+    for (index = 0; index < point_count; index++)
+    {
+        screen_x = castle_screen_x(slot, origin_x, points[index].x);
+        screen_y = castle_screen_y(slot, baseline_y, points[index].y);
+        if (screen_x < SHRT_MIN || screen_x > SHRT_MAX
+            || screen_y < SHRT_MIN || screen_y > SHRT_MAX)
+        {
+            continue;
+        }
+        if (index > 0)
+        {
+            long long previous_x = castle_screen_x(
+                slot, origin_x, points[index - 1].x);
+            long long previous_y = castle_screen_y(
+                slot, baseline_y, points[index - 1].y);
+            if (previous_x >= SHRT_MIN && previous_x <= SHRT_MAX
+                && previous_y >= SHRT_MIN && previous_y <= SHRT_MAX)
+            {
+                segment[0] = (short)previous_x;
+                segment[1] = (short)previous_y;
+                segment[2] = (short)screen_x;
+                segment[3] = (short)screen_y;
+                v_pline(vdi_handle, 2, segment);
+            }
+        }
+        marker[0] = (short)screen_x - 2;
+        marker[1] = (short)screen_y - 2;
+        marker[2] = (short)screen_x + 2;
+        marker[3] = (short)screen_y + 2;
+        vr_recfl(vdi_handle, marker);
+    }
+    vswr_mode(vdi_handle, MD_REPLACE);
+    vsf_interior(vdi_handle, FIS_SOLID);
+    vsf_color(vdi_handle, 0);
+    vsl_type(vdi_handle, 1);
+}
+
+/**
  * Draws a document work area and its selected castle, if one is loaded.
  *
  * @param handle AES window handle.
@@ -4188,9 +4604,22 @@ static void redraw_window(short handle, const GRECT *redraw_area)
                             castle_origin_x,
                             castle_baseline_y
                         );
+                        draw_polygon_creation(
+                            slot,
+                            castle_origin_x,
+                            castle_baseline_y
+                        );
+                    }
+                    else
+                    {
+                        app_logger_write("Unable to allocate polygon preview coordinates.");
                     }
                 }
             }
+
+            vswr_mode(vdi_handle, MD_REPLACE);
+            vsl_color(vdi_handle, 1);
+            vsl_type(vdi_handle, 7);
 
             if (!wind_get(
                 handle,
@@ -4408,6 +4837,7 @@ static short close_window(short slot)
     window_maximized[slot] = 0;
     window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
     window_selected_object_index[slot] = 0;
+    clear_polygon_creation(slot);
     window_edge_hover_index[slot] = -1;
     window_zoom_percent[slot] = 0;
     app_logger_write("Document window closed.");
@@ -4869,6 +5299,7 @@ short document_window_navigate_castles(DocumentCastleNavigation direction)
     }
 
     window_selected_castles[slot] = selected_castle;
+    clear_polygon_creation(slot);
     window_scroll_x[slot] = 0;
     window_scroll_y[slot] = 0;
     window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
@@ -5840,6 +6271,115 @@ short document_window_add_cannon(void)
 }
 
 /**
+ * Starts interactive polygon creation in the active castle.
+ *
+ * @param polygon_type Wall or roof object type.
+ * @return Non-zero if creation was started.
+ */
+static short start_polygon_creation(short polygon_type)
+{
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0
+        || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        app_logger_write("Polygon creation ignored without an active castle.");
+        return 0;
+    }
+
+    clear_polygon_creation(slot);
+    window_polygon_creation_type[slot] = polygon_type;
+    window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
+    window_selected_object_index[slot] = 0;
+    window_drag_vertex_index[slot] = -1;
+    window_edge_hover_index[slot] = -1;
+    graf_mouse(THIN_CROSS, NULL);
+    if (!redraw_document_work_area(slot))
+    {
+        app_logger_write("Unable to redraw canvas after starting polygon creation.");
+    }
+    app_logger_write(
+        polygon_type == CASTLE_OBJECT_ROOF
+            ? "Started roof polygon creation."
+            : "Started wall polygon creation."
+    );
+    return 1;
+}
+
+/**
+ * Starts creating a wall polygon in the active castle.
+ *
+ * @return Non-zero if polygon creation was started.
+ */
+short document_window_start_wall_creation(void)
+{
+    return start_polygon_creation(CASTLE_OBJECT_WALL);
+}
+
+/**
+ * Starts creating a roof polygon in the active castle.
+ *
+ * @return Non-zero if polygon creation was started.
+ */
+short document_window_start_roof_creation(void)
+{
+    return start_polygon_creation(CASTLE_OBJECT_ROOF);
+}
+
+/**
+ * Handles Enter and Escape while a polygon is being created.
+ *
+ * @param key GEM keyboard code returned by evnt_multi().
+ * @return Non-zero if the key completed or cancelled polygon creation.
+ */
+short document_window_handle_key(short key)
+{
+    short active_handle;
+    short slot;
+    short ascii_code;
+    short index;
+
+    for (index = 0; index < MAX_DOCUMENT_WINDOWS; index++)
+    {
+        if (window_polygon_creation_type[index] != CASTLE_OBJECT_NONE)
+        {
+            break;
+        }
+    }
+    if (index == MAX_DOCUMENT_WINDOWS)
+    {
+        return 0;
+    }
+    slot = find_active_document(&active_handle);
+    if (slot < 0
+        || window_polygon_creation_type[slot] == CASTLE_OBJECT_NONE)
+    {
+        return 0;
+    }
+
+    ascii_code = (short)((unsigned short)key & 0x00ff);
+    if (ascii_code == ASCII_ENTER)
+    {
+        return commit_polygon_creation(slot);
+    }
+    if (ascii_code == ASCII_ESCAPE)
+    {
+        clear_polygon_creation(slot);
+        graf_mouse(ARROW, NULL);
+        if (!redraw_document_work_area(slot))
+        {
+            app_logger_write("Unable to redraw canvas after cancelling polygon creation.");
+        }
+        app_logger_write("Polygon creation cancelled.");
+        return 1;
+    }
+    return 0;
+}
+
+/**
  * Checks whether the active document has unsaved changes.
  *
  * @return Non-zero if the active document has been modified.
@@ -6230,6 +6770,7 @@ short document_window_remove_castle(void)
         app_logger_write("Castle removal failed.");
         return 0;
     }
+    clear_polygon_creation(slot);
     window_modified[slot] = 1;
 
     if (window_documents[slot].castle_count == 0)
@@ -6327,6 +6868,7 @@ short document_window_add_castle(void)
         return 0;
     }
 
+    clear_polygon_creation(slot);
     window_selected_castles[slot] = insert_index;
     window_scroll_x[slot] = 0;
     window_scroll_y[slot] = 0;
@@ -6835,6 +7377,7 @@ void document_window_shutdown(void)
         {
             close_window(index);
         }
+        clear_polygon_creation(index);
         castle_data_document_destroy(&window_documents[index]);
         window_has_castle_document[index] = 0;
         window_modified[index] = 0;

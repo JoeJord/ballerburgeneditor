@@ -17,6 +17,22 @@
 #define MOUSE_HOVER_POLL_INTERVAL 50L
 
 /**
+ * Cancels polygon creation if the action is not polygon-related.
+ *
+ * @param action The menu action being processed.
+ */
+static void cancel_polygon_creation_if_needed(MenuAction action)
+{
+    if (action == MENU_ACTION_ADD_WALL
+        || action == MENU_ACTION_ADD_ROOF
+        || action == MENU_ACTION_NONE)
+    {
+        return;
+    }
+    document_window_cancel_polygon_creation();
+}
+
+/**
  * Verifies that the Atari ST is running in its high-resolution monochrome mode.
  *
  * @return Non-zero if the current resolution is supported; otherwise displays
@@ -171,9 +187,13 @@ int main(void)
         {
             if (!property_palette_handle_key(key))
             {
-                action = menu_handle_key(key, key_state);
+                if (!document_window_handle_key(key))
+                {
+                    action = menu_handle_key(key, key_state);
+                }
             }
         }
+        cancel_polygon_creation_if_needed(action);
         switch (action)
         {
             case MENU_ACTION_NEW:
@@ -276,10 +296,12 @@ int main(void)
 
             case MENU_ACTION_ADD_WALL:
                 app_logger_write("Edit action requested: add wall.");
+                document_window_start_wall_creation();
                 break;
 
             case MENU_ACTION_ADD_ROOF:
                 app_logger_write("Edit action requested: add roof.");
+                document_window_start_roof_creation();
                 break;
 
             case MENU_ACTION_DELETE_ELEMENT:
@@ -450,6 +472,14 @@ int main(void)
         ))
         {
             app_logger_write("Unable to update add wind vane menu item.");
+        }
+        if (!menu_set_add_wall_enabled(document_window_has_castle()))
+        {
+            app_logger_write("Unable to update add wall menu item.");
+        }
+        if (!menu_set_add_roof_enabled(document_window_has_castle()))
+        {
+            app_logger_write("Unable to update add roof menu item.");
         }
         if (!menu_set_zoom_enabled(document_window_has_open_windows()))
         {

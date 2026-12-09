@@ -209,6 +209,22 @@ short menu_set_add_cannon_enabled(short enabled);
 short menu_set_add_wind_vane_enabled(short enabled);
 
 /**
+ * Enables or disables the Add Wall menu item.
+ *
+ * @param enabled Non-zero to enable the item.
+ * @return Non-zero if AES updated the menu item successfully.
+ */
+short menu_set_add_wall_enabled(short enabled);
+
+/**
+ * Enables or disables the Add Roof menu item.
+ *
+ * @param enabled Non-zero to enable the item.
+ * @return Non-zero if AES updated the menu item successfully.
+ */
+short menu_set_add_roof_enabled(short enabled);
+
+/**
  * Enables or disables the Zoom In and Zoom Out menu items together.
  *
  * @param enabled Non-zero to enable both items.

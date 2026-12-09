@@ -25,8 +25,8 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/ui/util/ui_utils.h` | Documents and declares shared UI utility functions. |
 | `src/ui/about_dialog.c` | Retrieves and displays the `DLG_ABOUT` dialog tree. |
 | `src/ui/about_dialog.h` | Declares the About dialog entry point. |
-| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, implements drag-and-drop for moving castle objects and resizing resource areas, and changes starting resource values. |
-| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle and resource queries, object selection, mouse-move feedback, and drag handling. |
+| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, interactively creates wall and roof polygons, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, implements drag-and-drop for moving castle objects and resizing resource areas, and changes starting resource values. |
+| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle and resource queries, object selection, mouse-move feedback, polygon creation, and drag handling. |
 | `src/ui/app_resources.c` | Owns the resource filename and load lifecycle, and provides access to resource trees and strings. |
 | `src/ui/app_resources.h` | Declares resource loading, release, and resource-access functions. |
 | `src/ui/app_alerts.c` | Resolves alert fallbacks to RSC free strings when available and displays them through AES. |
@@ -110,9 +110,15 @@ then invokes the corresponding feature module.
    `document_window_close_top()`, About to `about_dialog_show()`, castle
    navigation to `document_window_navigate_castles()`, castle deletion to
    `document_window_remove_castle()`, and castle addition to
-   `document_window_add_castle()`. Edit commands are routed as application
-   actions and logged pending their editing implementations; Quit exits the
-   event loop. After each event it reports whether document windows are open to
+   `document_window_add_castle()`. Adding a wall or roof starts polygon
+   creation in the active castle. Left clicks collect castle-coordinate
+   vertices, Enter commits polygons with at least three vertices, and Escape
+   cancels. The canvas preview fills completed shapes using the same masonry
+   or roof pattern and VDI write mode as the final castle renderer, and draws
+   the in-progress outline and point markers separately. A committed polygon
+   is stored with that fill style and the previous drawing mode is restored.
+   Quit exits the event loop. After each
+   event it reports whether document windows are open to
    `menu_set_close_enabled()`, whether a window slot is available to
    `menu_set_document_creation_enabled()`, whether the active document has a
    castle to `menu_set_delete_castle_enabled()`, whether a document window is

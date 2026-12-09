@@ -180,6 +180,39 @@ short document_window_add_wind_vane(void);
 short document_window_add_cannon(void);
 
 /**
+ * Starts creating a wall polygon in the active castle.
+ *
+ * Left clicks add vertices; Enter completes a polygon with at least three
+ * vertices, and Escape cancels creation.
+ *
+ * @return Non-zero if polygon creation was started.
+ */
+short document_window_start_wall_creation(void);
+
+/**
+ * Starts creating a roof polygon in the active castle.
+ *
+ * Left clicks add vertices; Enter completes a polygon with at least three
+ * vertices, and Escape cancels creation.
+ *
+ * @return Non-zero if polygon creation was started.
+ */
+short document_window_start_roof_creation(void);
+
+/**
+ * Handles keyboard input for an active polygon-creation operation.
+ *
+ * @param key GEM keyboard code returned by evnt_multi().
+ * @return Non-zero if the key was used to complete or cancel creation.
+ */
+short document_window_handle_key(short key);
+
+/**
+ * Cancels any active polygon creation in all document windows.
+ */
+void document_window_cancel_polygon_creation(void);
+
+/**
  * Checks whether the active castle has money storage.
  *
  * @return Non-zero if the active castle has money storage set.

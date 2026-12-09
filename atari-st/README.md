@@ -22,7 +22,9 @@ The C sources are grouped by responsibility:
   records, coordinates, resources, and drawing commands from `BALLER.DAT`.
   The selected castle's polygon geometry, king, cannons, and starting resource
   sprites are rendered in its document window; the Previous/Next toolbar
-  buttons navigate the active DAT document.
+  buttons navigate the active DAT document. Edit > Add Wall and Add Roof start
+  polygon creation: click to place vertices, press Enter to finish a polygon
+  with at least three points, or Escape to cancel.
 - `src\ui\` contains the menu, toolbar, About dialog, document window,
   application alerts, and GEM resource-loading modules.
 - `src\util\app_logger.c` and `src\util\app_logger.h` append application
