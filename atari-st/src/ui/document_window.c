@@ -3225,7 +3225,7 @@ static void handle_object_click(
             short current_key_state;
             short object_moved = 0;
 
-            screen_cursor_hide();
+            graf_mouse(FLAT_HAND, NULL);
             while (window_dragging[slot])
             {
                 /* Get current mouse state */
@@ -3316,7 +3316,7 @@ static void handle_object_click(
                 /* Small delay to prevent excessive CPU usage */
                 evnt_timer(50);
             }
-            screen_cursor_show();
+            graf_mouse(ARROW, NULL);
         }
     }
 
