@@ -246,6 +246,16 @@ int main(void)
                 about_dialog_show();
                 break;
 
+            case MENU_ACTION_UNDO:
+                app_logger_write("Edit action requested: undo.");
+                document_window_undo();
+                break;
+
+            case MENU_ACTION_REDO:
+                app_logger_write("Edit action requested: redo.");
+                document_window_redo();
+                break;
+
             case MENU_ACTION_PREVIOUS_CASTLE:
                 document_window_navigate_castles(DOCUMENT_CASTLE_PREVIOUS);
                 break;
@@ -436,6 +446,13 @@ int main(void)
         {
             app_logger_write("Unable to update delete element menu item.");
         }
+        if (!menu_set_undo_redo_enabled(
+            document_window_can_undo(),
+            document_window_can_redo()
+        ))
+        {
+            app_logger_write("Unable to update undo and redo menu items.");
+        }
         if (!menu_set_add_throne_enabled(
             document_window_has_castle() && !document_window_has_throne()
         ))
@@ -485,6 +502,7 @@ int main(void)
         {
             app_logger_write("Unable to update zoom menu items.");
         }
+        document_window_flush_pending_redraws();
     }
 
     document_window_shutdown();

@@ -69,6 +69,39 @@ short document_window_navigate_castles(DocumentCastleNavigation direction);
 short document_window_can_navigate_castles(DocumentCastleNavigation direction);
 
 /**
+ * Checks whether the active document has a change available to undo.
+ *
+ * @return Non-zero if Undo is available.
+ */
+short document_window_can_undo(void);
+
+/**
+ * Checks whether the active document has a change available to redo.
+ *
+ * @return Non-zero if Redo is available.
+ */
+short document_window_can_redo(void);
+
+/**
+ * Restores the active document's previous content snapshot.
+ *
+ * @return Non-zero if a snapshot was restored.
+ */
+short document_window_undo(void);
+
+/**
+ * Restores the active document's next content snapshot.
+ *
+ * @return Non-zero if a snapshot was restored.
+ */
+short document_window_redo(void);
+
+/**
+ * Draws any document work areas deferred until after UI state updates.
+ */
+void document_window_flush_pending_redraws(void);
+
+/**
  * Checks whether at least one document window is open.
  *
  * @return Non-zero if a document window is open.

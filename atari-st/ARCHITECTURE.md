@@ -15,9 +15,9 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/io/file_open.h` | Declares the DAT file selection entry point. |
 | `src/io/castle_data.c` | Parses and validates BALLER.DAT numeric castle records and drawing commands, removes castles from documents, and adds new castles with default values. |
 | `src/io/castle_data.h` | Defines the owned castle model, parser interface, castle removal, and castle addition functions. |
-| `src/ui/menu.c` | Gets and installs the `MAIN` menu tree, translates AES selections into application actions, updates the Close, castle navigation, Delete Castle, and Add Castle item states, and releases the resource. |
+| `src/ui/menu.c` | Gets and installs the `MAIN` menu tree, translates AES selections and keyboard shortcuts into application actions, updates enabled menu-item states, and releases the resource. |
 | `src/ui/menu.h` | Declares the menu action contract and menu state update functions used by the application event loop. |
-| `src/ui/toolbar.c` | Displays the fixed toolbar below the menu using its RSC free images, and maps clicks to application actions. |
+| `src/ui/toolbar.c` | Displays the fixed toolbar below the menu using its RSC free images, and maps clicks to application actions, including Undo and Redo. |
 | `src/ui/toolbar.h` | Declares toolbar lifecycle, input, and layout functions. |
 | `src/ui/property_palette.c` | Displays the fixed, non-closable resource palette beside document windows, redraws the active castle's starting resources, and handles +/- adjustments. |
 | `src/ui/property_palette.h` | Declares property-palette lifecycle, layout, redraw, and click functions. |
@@ -25,8 +25,8 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/ui/util/ui_utils.h` | Documents and declares shared UI utility functions. |
 | `src/ui/about_dialog.c` | Retrieves and displays the `DLG_ABOUT` dialog tree. |
 | `src/ui/about_dialog.h` | Declares the About dialog entry point. |
-| `src/ui/document_window.c` | Owns parsed castle documents, creates document windows, redraws their work areas, interactively creates wall and roof polygons, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, implements drag-and-drop for moving castle objects and resizing resource areas, and changes starting resource values. |
-| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, castle removal, castle addition, castle and resource queries, object selection, mouse-move feedback, polygon creation, and drag handling. |
+| `src/ui/document_window.c` | Owns parsed castle documents and per-window deep-copy undo/redo history, creates document windows, redraws their work areas, interactively creates wall and roof polygons, removes castles from the active document, adds new castles, handles object selection, displays polygon edge-hover markers, implements drag-and-drop for moving castle objects and resizing resource areas, and changes starting resource values. |
+| `src/ui/document_window.h` | Declares document-window creation, message handling, shutdown, history availability and restoration, castle removal, castle addition, castle and resource queries, object selection, mouse-move feedback, polygon creation, and drag handling. |
 | `src/ui/app_resources.c` | Owns the resource filename and load lifecycle, and provides access to resource trees and strings. |
 | `src/ui/app_resources.h` | Declares resource loading, release, and resource-access functions. |
 | `src/ui/app_alerts.c` | Resolves alert fallbacks to RSC free strings when available and displays them through AES. |
@@ -88,26 +88,26 @@ then invokes the corresponding feature module.
    marker's projected edge position before normal object hit-testing, so
    polygon fill hit-tests cannot select, deselect, or start dragging instead.
    `menu_handle_key()`
-   maps Ctrl+N, Ctrl+O, Ctrl+W, Ctrl+S, and Ctrl+Q
-   to File-menu actions using Atari ST keyboard scan codes; Ctrl+S is recognized
-   and logged as not implemented until document saving is added. Ctrl+N/O/W
-   respect the enabled state of their menu items, and Alt-modified combinations
-   are ignored.
+   maps Ctrl+N, Ctrl+O, Ctrl+W, Ctrl+S, Ctrl+Shift+S, Ctrl+Q, Ctrl+Z, and
+   Ctrl+Y to their corresponding menu actions using Atari ST keyboard scan
+   codes. Ctrl+N/O/W and Ctrl+Z/Y respect the enabled state of their items,
+   and Alt-modified combinations are ignored.
    `menu_handle_message()` ignores non-selection messages; for `MN_SELECTED`,
    it normalizes the selected title and returns an application-level
    `MenuAction`. The toolbar handles redraw messages and maps button clicks to
    the same actions, logging each toolbar button click separately. Edit-menu
-   object IDs and edit toolbar icons are conditionally included when present in
-   the generated `BALLERED.h`, allowing C-side preparation while the GEM
-   resource is being edited. The document-window module processes redraw,
-   close, and top messages in the same event loop. When an object is selected
+   Undo and Redo menu items and toolbar buttons use the generated IDs and
+   free-image icons from `BALLERED.h`. The document-window module processes
+   redraw, close, and top messages in the same event loop. When an object is selected
    by clicking, `handle_object_click()` enters a polling loop using `evnt_mouse()`
    to track mouse movement while the button is held down, updating the selected
    object's position in real-time and marking the document as modified when the
    drag completes.
 5. `main()` dispatches New to `document_window_create()`, Open through the GEM
    file selector and `document_window_open_file()`, Close to
-   `document_window_close_top()`, About to `about_dialog_show()`, castle
+   `document_window_close_top()`, Undo and Redo to
+   `document_window_undo()` and `document_window_redo()`, About to
+   `about_dialog_show()`, castle
    navigation to `document_window_navigate_castles()`, castle deletion to
    `document_window_remove_castle()`, and castle addition to
    `document_window_add_castle()`. Adding a wall or roof starts polygon
@@ -123,13 +123,20 @@ then invokes the corresponding feature module.
    `menu_set_document_creation_enabled()`, whether the active document has a
    castle to `menu_set_delete_castle_enabled()`, whether a document window is
    open to `menu_set_add_castle_enabled()`, and whether navigation is
-   possible to `menu_set_castle_navigation_enabled()`. `menu.c` updates the
+   possible to `menu_set_castle_navigation_enabled()`, and whether document
+   changes can be undone or redone to `menu_set_undo_redo_enabled()`. `menu.c` updates the
    relevant enabled states only when they change. Previous Castle and Next
    Castle are enabled independently according to whether the active document
    has an adjacent castle in that direction; blank documents and boundary
    castles leave the corresponding item disabled. Delete Castle is enabled
    only when the active document contains at least one castle. Add Castle is
-   enabled when at least one document window is open.
+   enabled when at least one document window is open. Each document window maintains
+   independent undo and redo stacks of deep-copied castle data and the selected
+   castle index. Successful edits record the preceding state and discard that
+   window's redo stack; restoring a state refreshes the canvas, property
+   palette, and modified title marker. After Undo or Redo, the palette and menu
+   states update before the full castle work-area redraw is flushed. Undo and
+   Redo are enabled according to the active document's available history.
 6. On shutdown, `document_window_shutdown()` closes all remaining document
    windows and its VDI virtual workstation. Then `property_palette_hide()`
    closes the palette and its VDI workstation, `toolbar_hide()` closes the

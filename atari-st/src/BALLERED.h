@@ -12,33 +12,35 @@
 #define MENU_FILE_SAVE 22  /* STRING in the MAIN tree */
 #define MENU_FILE_SAVEAS 23  /* STRING in the MAIN tree */
 #define MENU_QUIT 25  /* STRING in the MAIN tree */
-#define MENU_PREV_CASTLE 27  /* STRING in the MAIN tree */
-#define MENU_NEXT_CASTLE 28  /* STRING in the MAIN tree */
-#define MENU_CASTLE_DEL 30  /* STRING in the MAIN tree */
-#define MENU_CASTLE_ADD 31  /* STRING in the MAIN tree */
-#define MENU_THRONE_ADD 32  /* STRING in the MAIN tree */
-#define MENU_MONEY_ADD 33  /* STRING in the MAIN tree */
-#define MENU_POWDER_ADD 34  /* STRING in the MAIN tree */
-#define MENU_BALLS_ADD 35  /* STRING in the MAIN tree */
-#define MENU_CANNON_ADD 36  /* STRING in the MAIN tree */
-#define MENU_VANE_ADD 37  /* STRING in the MAIN tree */
-#define MENU_WALL_ADD 38  /* STRING in the MAIN tree */
-#define MENU_ROOF_ADD 39  /* STRING in the MAIN tree */
-#define MENU_EDIT_DEL 40  /* STRING in the MAIN tree */
-#define MENU_ZOOM_OUT 42  /* STRING in the MAIN tree */
-#define MENU_ZOOM_IN 43  /* STRING in the MAIN tree */
-#define MENU_ZOOM_900 44  /* STRING in the MAIN tree */
-#define MENU_ZOOM_800 45  /* STRING in the MAIN tree */
-#define MENU_ZOOM_700 46  /* STRING in the MAIN tree */
-#define MENU_ZOOM_600 47  /* STRING in the MAIN tree */
-#define MENU_ZOOM_500 48  /* STRING in the MAIN tree */
-#define MENU_ZOOM_400 49  /* STRING in the MAIN tree */
-#define MENU_ZOOM_300 50  /* STRING in the MAIN tree */
-#define MENU_ZOOM_200 51  /* STRING in the MAIN tree */
-#define MENU_ZOOM_100 52  /* STRING in the MAIN tree */
-#define MENU_ZOOM_50 53  /* STRING in the MAIN tree */
-#define MENU_ZOOM_30 54  /* STRING in the MAIN tree */
-#define MENU_ZOOM_25 55  /* STRING in the MAIN tree */
+#define MENU_UNDO 27  /* STRING in the MAIN tree */
+#define MENU_REDO 28  /* STRING in the MAIN tree */
+#define MENU_PREV_CASTLE 30  /* STRING in the MAIN tree */
+#define MENU_NEXT_CASTLE 31  /* STRING in the MAIN tree */
+#define MENU_CASTLE_DEL 33  /* STRING in the MAIN tree */
+#define MENU_CASTLE_ADD 34  /* STRING in the MAIN tree */
+#define MENU_THRONE_ADD 35  /* STRING in the MAIN tree */
+#define MENU_MONEY_ADD 36  /* STRING in the MAIN tree */
+#define MENU_POWDER_ADD 37  /* STRING in the MAIN tree */
+#define MENU_BALLS_ADD 38  /* STRING in the MAIN tree */
+#define MENU_CANNON_ADD 39  /* STRING in the MAIN tree */
+#define MENU_VANE_ADD 40  /* STRING in the MAIN tree */
+#define MENU_WALL_ADD 41  /* STRING in the MAIN tree */
+#define MENU_ROOF_ADD 42  /* STRING in the MAIN tree */
+#define MENU_EDIT_DEL 43  /* STRING in the MAIN tree */
+#define MENU_ZOOM_OUT 45  /* STRING in the MAIN tree */
+#define MENU_ZOOM_IN 46  /* STRING in the MAIN tree */
+#define MENU_ZOOM_900 47  /* STRING in the MAIN tree */
+#define MENU_ZOOM_800 48  /* STRING in the MAIN tree */
+#define MENU_ZOOM_700 49  /* STRING in the MAIN tree */
+#define MENU_ZOOM_600 50  /* STRING in the MAIN tree */
+#define MENU_ZOOM_500 51  /* STRING in the MAIN tree */
+#define MENU_ZOOM_400 52  /* STRING in the MAIN tree */
+#define MENU_ZOOM_300 53  /* STRING in the MAIN tree */
+#define MENU_ZOOM_200 54  /* STRING in the MAIN tree */
+#define MENU_ZOOM_100 55  /* STRING in the MAIN tree */
+#define MENU_ZOOM_50 56  /* STRING in the MAIN tree */
+#define MENU_ZOOM_30 57  /* STRING in the MAIN tree */
+#define MENU_ZOOM_25 58  /* STRING in the MAIN tree */
 
 #define DLG_ABOUT 1   /* Form/dialog tree */
 #define MSG_ABOUT_VERS 1   /* STRING in the DLG_ABOUT tree */
@@ -118,3 +120,5 @@
 #define IC_MENU_ZOOM_OUT 18  /* Icon for zoom out */
 #define IC_MENU_ZOOM_IN 19  /* Icon for zoom in */
 #define IC_MENU_ZOOM_100 20  /* Icon for zoom 100% */
+#define IC_MENU_UNDO 21  /* Icon for undo */
+#define IC_MENU_REDO 22  /* Icon for redo */

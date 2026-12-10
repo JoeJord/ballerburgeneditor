@@ -24,6 +24,10 @@ typedef enum
     MENU_ACTION_ABOUT,
     /** The user selected the quit item. */
     MENU_ACTION_QUIT,
+    /** The user requested undoing the latest document change. */
+    MENU_ACTION_UNDO,
+    /** The user requested redoing the latest undone document change. */
+    MENU_ACTION_REDO,
     /** The user requested the previous castle in the active document. */
     MENU_ACTION_PREVIOUS_CASTLE,
     /** The user requested the next castle in the active document. */
@@ -159,6 +163,15 @@ short menu_set_save_as_enabled(short enabled);
  * @return Non-zero if AES updated the menu item successfully.
  */
 short menu_set_delete_element_enabled(short enabled);
+
+/**
+ * Enables or disables the Edit > Undo and Edit > Redo menu items.
+ *
+ * @param undo_enabled Non-zero to enable Undo.
+ * @param redo_enabled Non-zero to enable Redo.
+ * @return Non-zero if AES updated the menu items successfully.
+ */
+short menu_set_undo_redo_enabled(short undo_enabled, short redo_enabled);
 
 /**
  * Enables or disables the Add Throne menu item.

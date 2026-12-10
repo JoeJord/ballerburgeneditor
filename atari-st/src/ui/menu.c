@@ -12,6 +12,8 @@ enum
     MENU_KEYBOARD_CTRL_MASK = 0x0004, /**< Control modifier bit from evnt_multi(). */
     MENU_KEYBOARD_ALT_MASK = 0x0008, /**< Alt modifier bit from evnt_multi(). */
     MENU_KEYBOARD_SHIFT_MASK = 0x0003, /**< Shift modifier bits from evnt_multi(). */
+    MENU_ASCII_CTRL_Z = 26, /**< ASCII code for Ctrl+Z (Control-Z). */
+    MENU_ASCII_CTRL_Y = 25, /**< ASCII code for Ctrl+Y (Control-Y). */
     MENU_SCAN_Q = 0x10, /**< Atari ST scan code for Q. */
     MENU_SCAN_W = 0x11, /**< Atari ST scan code for W. */
     MENU_SCAN_O = 0x18, /**< Atari ST scan code for O. */
@@ -77,6 +79,10 @@ static short save_enabled;
 static short save_as_enabled;
 /** Current enabled state of the Edit > Delete menu item. */
 static short delete_element_enabled;
+/** Current enabled state of the Edit > Undo menu item. */
+static short undo_enabled;
+/** Current enabled state of the Edit > Redo menu item. */
+static short redo_enabled;
 /** Current enabled state of the Add Throne menu item. */
 static short add_throne_enabled;
 /** Current enabled state of the Add Money Storage menu item. */
@@ -126,6 +132,8 @@ short menu_show(void)
     menu_tree[MENU_FILE_OPEN].ob_flags |= OF_SELECTABLE;
     menu_tree[MENU_FILE_CLOSE].ob_flags |= OF_SELECTABLE;
     menu_tree[MENU_QUIT].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_UNDO].ob_flags |= OF_SELECTABLE;
+    menu_tree[MENU_REDO].ob_flags |= OF_SELECTABLE;
     menu_tree[MENU_PREV_CASTLE].ob_flags |= OF_SELECTABLE;
     menu_tree[MENU_NEXT_CASTLE].ob_flags |= OF_SELECTABLE;
     menu_tree[MENU_CASTLE_DEL].ob_flags |= OF_SELECTABLE;
@@ -161,6 +169,8 @@ short menu_show(void)
     save_enabled = -1;
     save_as_enabled = -1;
     delete_element_enabled = -1;
+    undo_enabled = -1;
+    redo_enabled = -1;
     add_throne_enabled = -1;
     add_cannon_enabled = -1;
     add_wind_vane_enabled = -1;
@@ -203,6 +213,13 @@ short menu_show(void)
     }
     save_enabled = 0;
     save_as_enabled = 0;
+    if (!menu_set_undo_redo_enabled(0, 0))
+    {
+        app_logger_write("Unable to disable undo and redo menu items.");
+        app_resources_release();
+        menu_tree = 0;
+        return 0;
+    }
     if (!menu_ienable(menu_tree, MENU_CANNON_ADD, 0))
     {
         app_alerts_show(APP_ALERT_DOCUMENT_MENU_UPDATE_FAILED);
@@ -274,6 +291,8 @@ void menu_hide(void)
     save_enabled = 0;
     save_as_enabled = 0;
     delete_element_enabled = 0;
+    undo_enabled = 0;
+    redo_enabled = 0;
     add_cannon_enabled = 0;
     add_money_enabled = 0;
     add_powder_enabled = 0;
@@ -543,6 +562,42 @@ short menu_set_delete_element_enabled(short enabled)
             ? "Edit > Delete menu item enabled."
             : "Edit > Delete menu item disabled."
     );
+    return 1;
+}
+
+/**
+ * Enables or disables the Edit > Undo and Edit > Redo menu items.
+ *
+ * @param undo_enabled_value Non-zero to enable Undo.
+ * @param redo_enabled_value Non-zero to enable Redo.
+ * @return Non-zero if AES updated the menu items successfully.
+ */
+short menu_set_undo_redo_enabled(
+    short undo_enabled_value,
+    short redo_enabled_value
+)
+{
+    short new_undo_state;
+    short new_redo_state;
+
+    new_undo_state = undo_enabled_value != 0;
+    new_redo_state = redo_enabled_value != 0;
+    if (new_undo_state == undo_enabled && new_redo_state == redo_enabled)
+    {
+        return 1;
+    }
+
+    if ((new_undo_state != undo_enabled
+            && !menu_ienable(menu_tree, MENU_UNDO, new_undo_state))
+        || (new_redo_state != redo_enabled
+            && !menu_ienable(menu_tree, MENU_REDO, new_redo_state)))
+    {
+        return 0;
+    }
+
+    undo_enabled = new_undo_state;
+    redo_enabled = new_redo_state;
+    app_logger_write("Updated undo and redo menu item states.");
     return 1;
 }
 
@@ -882,6 +937,14 @@ MenuAction menu_handle_message(const short message[8])
             action = MENU_ACTION_QUIT;
             break;
 
+        case MENU_UNDO:
+            action = MENU_ACTION_UNDO;
+            break;
+
+        case MENU_REDO:
+            action = MENU_ACTION_REDO;
+            break;
+
         case MENU_PREV_CASTLE:
             action = MENU_ACTION_PREVIOUS_CASTLE;
             break;
@@ -1020,7 +1083,7 @@ MenuAction menu_handle_key(short key, short key_state)
     scan_code = (short)(((unsigned short)key >> 8) & 0x00ff);
     ascii_code = key & 0xff;
 
-    /* Check ASCII codes for + and - (portable across keyboard layouts) */
+    /* Check ASCII codes for +, -, Z, and Y (portable across keyboard layouts) */
     if (ascii_code == '+' && zoom_in_enabled)
     {
         return MENU_ACTION_ZOOM_IN;
@@ -1028,6 +1091,17 @@ MenuAction menu_handle_key(short key, short key_state)
     if (ascii_code == '-' && zoom_out_enabled)
     {
         return MENU_ACTION_ZOOM_OUT;
+    }
+    if (is_ctrl_pressed(key_state))
+    {
+        if (ascii_code == MENU_ASCII_CTRL_Z)
+        {
+            return undo_enabled ? MENU_ACTION_UNDO : MENU_ACTION_NONE;
+        }
+        if (ascii_code == MENU_ASCII_CTRL_Y)
+        {
+            return redo_enabled ? MENU_ACTION_REDO : MENU_ACTION_NONE;
+        }
     }
 
     switch (scan_code)

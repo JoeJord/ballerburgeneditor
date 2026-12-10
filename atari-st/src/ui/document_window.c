@@ -209,6 +209,24 @@ static short window_sequence;
 /** Most recently activated document window, excluding the toolbar window. */
 static short active_document_handle;
 
+typedef struct DocumentHistoryEntry
+{
+    CastleDataDocument document;
+    size_t selected_castle;
+    struct DocumentHistoryEntry *next;
+} DocumentHistoryEntry;
+
+/** Current document baseline used to record the preceding state of each edit. */
+static DocumentHistoryEntry window_history_baselines[MAX_DOCUMENT_WINDOWS];
+/** Whether a baseline has been initialized for each document window. */
+static short window_history_initialized[MAX_DOCUMENT_WINDOWS];
+/** Earlier document states available to undo, per window. */
+static DocumentHistoryEntry *window_undo_history[MAX_DOCUMENT_WINDOWS];
+/** Undone document states available to redo, per window. */
+static DocumentHistoryEntry *window_redo_history[MAX_DOCUMENT_WINDOWS];
+/** Whether a restored document needs a deferred full work-area redraw. */
+static short window_redraw_pending[MAX_DOCUMENT_WINDOWS];
+
 /**
  * Finds the slot associated with an AES window handle.
  *
@@ -217,6 +235,19 @@ static short active_document_handle;
  */
 static short find_window_slot(short handle);
 static short find_active_document(short *handle);
+static short clone_castle_document(
+    const CastleDataDocument *source,
+    CastleDataDocument *destination
+);
+static short castle_documents_equal(
+    const CastleDataDocument *left,
+    const CastleDataDocument *right
+);
+static short reset_document_history(short slot);
+static void record_document_change(short slot);
+static short restore_document_history(short slot, short redo);
+static void clear_document_history(short slot);
+static void clear_polygon_creation_for_history(short slot);
 static short active_zoom_percent(short slot);
 static long long castle_scale_value(short slot, long long value);
 static void draw_sprite(
@@ -311,6 +342,7 @@ static short set_window_bounds(short handle, const GRECT *bounds);
 static short set_window_top(short handle);
 static short redraw_document_work_area(short slot);
 static short redraw_resource_area(short slot, DocumentResourceKind resource);
+static void refresh_modified_window_title(short slot);
 static void closest_point_on_segment(
     long long query_x,
     long long query_y,
@@ -358,6 +390,365 @@ static void draw_polygon_creation(
     long long baseline_y
 );
 short document_window_handle_mouse_move(short x, short y);
+
+/**
+ * Deep-copies a parsed castle document, including all polygon point arrays.
+ *
+ * @param source Document to copy.
+ * @param destination Receives the owned copy.
+ * @return Non-zero if the complete copy was created.
+ */
+static short clone_castle_document(
+    const CastleDataDocument *source,
+    CastleDataDocument *destination
+)
+{
+    size_t castle_index;
+    size_t drawing_index;
+
+    destination->castles = 0;
+    destination->castle_count = 0;
+    if (source->castle_count == 0)
+    {
+        return 1;
+    }
+
+    destination->castles = (CastleDataCastle *)calloc(
+        source->castle_count,
+        sizeof(CastleDataCastle)
+    );
+    if (!destination->castles)
+    {
+        return 0;
+    }
+    destination->castle_count = source->castle_count;
+
+    for (castle_index = 0; castle_index < source->castle_count; castle_index++)
+    {
+        const CastleDataCastle *source_castle =
+            &source->castles[castle_index];
+        CastleDataCastle *destination_castle =
+            &destination->castles[castle_index];
+
+        *destination_castle = *source_castle;
+        destination_castle->drawing = 0;
+        destination_castle->drawing_count = 0;
+        if (source_castle->drawing_count == 0)
+        {
+            continue;
+        }
+
+        destination_castle->drawing = (CastleDataDrawing *)calloc(
+            source_castle->drawing_count,
+            sizeof(CastleDataDrawing)
+        );
+        if (!destination_castle->drawing)
+        {
+            castle_data_document_destroy(destination);
+            return 0;
+        }
+        destination_castle->drawing_count = source_castle->drawing_count;
+        for (drawing_index = 0;
+             drawing_index < source_castle->drawing_count;
+             drawing_index++)
+        {
+            const CastleDataDrawing *source_drawing =
+                &source_castle->drawing[drawing_index];
+            CastleDataDrawing *destination_drawing =
+                &destination_castle->drawing[drawing_index];
+
+            *destination_drawing = *source_drawing;
+            if (source_drawing->type == CASTLE_DATA_DRAW_POLYGON)
+            {
+                destination_drawing->value.polygon.points = 0;
+                if (source_drawing->value.polygon.point_count > 0)
+                {
+                    size_t point_index;
+
+                    destination_drawing->value.polygon.points =
+                        (CastleDataPoint *)calloc(
+                            source_drawing->value.polygon.point_count,
+                            sizeof(CastleDataPoint)
+                        );
+                    if (!destination_drawing->value.polygon.points)
+                    {
+                        castle_data_document_destroy(destination);
+                        return 0;
+                    }
+                    for (point_index = 0;
+                         point_index
+                            < source_drawing->value.polygon.point_count;
+                         point_index++)
+                    {
+                        destination_drawing->value.polygon.points[point_index] =
+                            source_drawing->value.polygon.points[point_index];
+                    }
+                }
+            }
+        }
+    }
+    return 1;
+}
+
+/**
+ * Compares two castle documents by their serialized model data.
+ *
+ * @param left First document.
+ * @param right Second document.
+ * @return Non-zero if their content is equal.
+ */
+static short castle_documents_equal(
+    const CastleDataDocument *left,
+    const CastleDataDocument *right
+)
+{
+    size_t castle_index;
+    size_t drawing_index;
+    size_t point_index;
+
+    if (left->castle_count != right->castle_count)
+    {
+        return 0;
+    }
+    for (castle_index = 0; castle_index < left->castle_count; castle_index++)
+    {
+        const CastleDataCastle *left_castle = &left->castles[castle_index];
+        const CastleDataCastle *right_castle = &right->castles[castle_index];
+
+        if (left_castle->width != right_castle->width
+            || left_castle->cannon_count != right_castle->cannon_count
+            || left_castle->throne.x != right_castle->throne.x
+            || left_castle->throne.y != right_castle->throne.y
+            || left_castle->wind_vane.x != right_castle->wind_vane.x
+            || left_castle->wind_vane.y != right_castle->wind_vane.y
+            || left_castle->money.x != right_castle->money.x
+            || left_castle->money.y != right_castle->money.y
+            || left_castle->powder.x != right_castle->powder.x
+            || left_castle->powder.y != right_castle->powder.y
+            || left_castle->cannonballs.x != right_castle->cannonballs.x
+            || left_castle->cannonballs.y != right_castle->cannonballs.y
+            || left_castle->money_storage.width != right_castle->money_storage.width
+            || left_castle->money_storage.height != right_castle->money_storage.height
+            || left_castle->powder_storage.width != right_castle->powder_storage.width
+            || left_castle->powder_storage.height != right_castle->powder_storage.height
+            || left_castle->cannonball_storage.width
+                != right_castle->cannonball_storage.width
+            || left_castle->cannonball_storage.height
+                != right_castle->cannonball_storage.height
+            || left_castle->resources.money != right_castle->resources.money
+            || left_castle->resources.powder != right_castle->resources.powder
+            || left_castle->resources.cannonballs
+                != right_castle->resources.cannonballs
+            || left_castle->resources.people != right_castle->resources.people
+            || left_castle->drawing_count != right_castle->drawing_count)
+        {
+            return 0;
+        }
+        for (point_index = 0;
+             point_index < CASTLE_DATA_CANNON_POSITION_COUNT;
+             point_index++)
+        {
+            if (left_castle->cannons[point_index].x
+                    != right_castle->cannons[point_index].x
+                || left_castle->cannons[point_index].y
+                    != right_castle->cannons[point_index].y)
+            {
+                return 0;
+            }
+        }
+        for (point_index = 0;
+             point_index < CASTLE_DATA_RESERVED_VALUE_COUNT;
+             point_index++)
+        {
+            if (left_castle->reserved[point_index]
+                != right_castle->reserved[point_index])
+            {
+                return 0;
+            }
+        }
+        for (drawing_index = 0;
+             drawing_index < left_castle->drawing_count;
+             drawing_index++)
+        {
+            const CastleDataDrawing *left_drawing =
+                &left_castle->drawing[drawing_index];
+            const CastleDataDrawing *right_drawing =
+                &right_castle->drawing[drawing_index];
+
+            if (left_drawing->type != right_drawing->type)
+            {
+                return 0;
+            }
+            if (left_drawing->type == CASTLE_DATA_DRAW_POLYGON)
+            {
+                const CastleDataPolygon *left_polygon =
+                    &left_drawing->value.polygon;
+                const CastleDataPolygon *right_polygon =
+                    &right_drawing->value.polygon;
+
+                if (left_polygon->point_count != right_polygon->point_count)
+                {
+                    return 0;
+                }
+                for (point_index = 0;
+                     point_index < left_polygon->point_count;
+                     point_index++)
+                {
+                    if (left_polygon->points[point_index].x
+                            != right_polygon->points[point_index].x
+                        || left_polygon->points[point_index].y
+                            != right_polygon->points[point_index].y)
+                    {
+                        return 0;
+                    }
+                }
+            }
+            else if (left_drawing->type == CASTLE_DATA_DRAW_FILL_STYLE
+                && (left_drawing->value.fill_style.style
+                        != right_drawing->value.fill_style.style
+                    || left_drawing->value.fill_style.index
+                        != right_drawing->value.fill_style.index))
+            {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/** Frees both history stacks and the current baseline for one window. */
+static void clear_document_history(short slot)
+{
+    DocumentHistoryEntry *entry;
+    DocumentHistoryEntry *next_entry;
+
+    entry = window_undo_history[slot];
+    while (entry)
+    {
+        next_entry = entry->next;
+        castle_data_document_destroy(&entry->document);
+        free(entry);
+        entry = next_entry;
+    }
+    entry = window_redo_history[slot];
+    while (entry)
+    {
+        next_entry = entry->next;
+        castle_data_document_destroy(&entry->document);
+        free(entry);
+        entry = next_entry;
+    }
+    window_undo_history[slot] = 0;
+    window_redo_history[slot] = 0;
+    castle_data_document_destroy(
+        &window_history_baselines[slot].document
+    );
+    window_history_baselines[slot].selected_castle = 0;
+    window_history_baselines[slot].next = 0;
+    window_history_initialized[slot] = 0;
+}
+
+/** Establishes a document's initial state as its history baseline. */
+static short reset_document_history(short slot)
+{
+    CastleDataDocument *document;
+
+    clear_document_history(slot);
+    document = &window_documents[slot];
+    if (!clone_castle_document(
+        document,
+        &window_history_baselines[slot].document
+    ))
+    {
+        return 0;
+    }
+    window_history_baselines[slot].selected_castle =
+        window_selected_castles[slot];
+    window_history_initialized[slot] = 1;
+    return 1;
+}
+
+/** Records the pre-edit baseline and establishes the current document state. */
+static void record_document_change(short slot)
+{
+    CastleDataDocument current_document;
+    DocumentHistoryEntry *entry;
+
+    window_modified[slot] = 1;
+    if (!window_history_initialized[slot])
+    {
+        if (clone_castle_document(
+            &window_documents[slot],
+            &current_document
+        ))
+        {
+            window_history_baselines[slot].document = current_document;
+            window_history_baselines[slot].selected_castle =
+                window_selected_castles[slot];
+            window_history_initialized[slot] = 1;
+            refresh_modified_window_title(slot);
+            return;
+        }
+        app_logger_write("Unable to initialize document undo history.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        return;
+    }
+
+    if (!clone_castle_document(
+        &window_documents[slot],
+        &current_document
+    ))
+    {
+        clear_document_history(slot);
+        app_logger_write("Unable to allocate document undo history.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        return;
+    }
+
+    if (castle_documents_equal(
+        &window_history_baselines[slot].document,
+        &current_document
+    ))
+    {
+        castle_data_document_destroy(&current_document);
+        window_history_baselines[slot].selected_castle =
+            window_selected_castles[slot];
+        refresh_modified_window_title(slot);
+        return;
+    }
+
+    entry = (DocumentHistoryEntry *)malloc(sizeof(DocumentHistoryEntry));
+    if (!entry)
+    {
+        clear_document_history(slot);
+        window_history_baselines[slot].document = current_document;
+        window_history_baselines[slot].selected_castle =
+            window_selected_castles[slot];
+        window_history_initialized[slot] = 1;
+        app_logger_write("Unable to allocate document undo history entry.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        return;
+    }
+    *entry = window_history_baselines[slot];
+    entry->selected_castle = window_selected_castles[slot];
+    entry->next = window_undo_history[slot];
+    window_undo_history[slot] = entry;
+    window_history_baselines[slot].document = current_document;
+    window_history_baselines[slot].selected_castle =
+        window_selected_castles[slot];
+
+    entry = window_redo_history[slot];
+    while (entry)
+    {
+        DocumentHistoryEntry *next_entry = entry->next;
+
+        castle_data_document_destroy(&entry->document);
+        free(entry);
+        entry = next_entry;
+    }
+    window_redo_history[slot] = 0;
+    refresh_modified_window_title(slot);
+}
 
 /** Bounds of all castle geometry and positioned objects in castle coordinates. */
 typedef struct
@@ -2641,7 +3032,7 @@ static short insert_polygon_vertex(short slot, short edge_index, int new_x, int 
     update_castle_scroll_state(slot);
 
     /* Mark document as modified */
-    window_modified[slot] = 1;
+    record_document_change(slot);
     if (!format_castle_title(
             slot,
             window_file_names[slot],
@@ -3247,7 +3638,7 @@ static void handle_object_click(
                     /* Mark document as modified only if object was actually moved */
                     if (object_moved)
                     {
-                        window_modified[slot] = 1;
+                        record_document_change(slot);
                         /* Update window title to show modification */
                         {
                             char title_buffer[CASTLE_TITLE_BUFFER_SIZE];
@@ -4145,6 +4536,17 @@ static void clear_polygon_creation(short slot)
     }
 }
 
+/** Cancels polygon creation without drawing before a deferred history redraw. */
+static void clear_polygon_creation_for_history(short slot)
+{
+    free(window_polygon_creation_points[slot]);
+    window_polygon_creation_points[slot] = 0;
+    window_polygon_creation_point_count[slot] = 0;
+    window_polygon_creation_point_capacity[slot] = 0;
+    window_polygon_creation_type[slot] = CASTLE_OBJECT_NONE;
+    graf_mouse(ARROW, NULL);
+}
+
 /**
  * Cancels any active polygon creation in all document windows.
  */
@@ -4373,7 +4775,7 @@ static short commit_polygon_creation(short slot)
     window_selected_object_type[slot] = window_polygon_creation_type[slot];
     window_selected_object_index[slot] = polygon_index;
     window_polygon_creation_type[slot] = CASTLE_OBJECT_NONE;
-    window_modified[slot] = 1;
+    record_document_change(slot);
     update_castle_scroll_state(slot);
     refresh_modified_window_title(slot);
     graf_mouse(ARROW, NULL);
@@ -4823,6 +5225,8 @@ static short close_window(short slot)
     screen_update_end();
 
     window_handles[slot] = 0;
+    window_redraw_pending[slot] = 0;
+    clear_document_history(slot);
     window_titles[slot][0] = '\0';
     window_file_names[slot][0] = '\0';
     if (active_document_handle == handle)
@@ -5046,6 +5450,11 @@ static short create_document_window(
     window_selected_object_index[slot] = 0;
     window_edge_hover_index[slot] = -1;
     update_castle_scroll_state(slot);
+    if (!reset_document_history(slot))
+    {
+        app_logger_write("Unable to initialize document undo history.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+    }
     app_logger_write("Document window created.");
     return 1;
 }
@@ -5351,6 +5760,176 @@ short document_window_can_navigate_castles(DocumentCastleNavigation direction)
 }
 
 /**
+ * Checks whether the active document has a change available to undo.
+ *
+ * @return Non-zero if Undo is available.
+ */
+short document_window_can_undo(void)
+{
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    return slot >= 0 && window_undo_history[slot] != 0;
+}
+
+/**
+ * Checks whether the active document has a change available to redo.
+ *
+ * @return Non-zero if Redo is available.
+ */
+short document_window_can_redo(void)
+{
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    return slot >= 0 && window_redo_history[slot] != 0;
+}
+
+/**
+ * Restores the newest undo or redo state for a document window.
+ *
+ * @param slot Document-window slot.
+ * @param redo Non-zero to restore the redo stack; zero to restore undo.
+ * @return Non-zero if a snapshot was restored.
+ */
+static short restore_document_history(short slot, short redo)
+{
+    DocumentHistoryEntry **source_history;
+    DocumentHistoryEntry **destination_history;
+    DocumentHistoryEntry *target;
+    DocumentHistoryEntry *inverse;
+    DocumentHistoryEntry new_baseline;
+    CastleDataDocument *destination_document;
+
+    source_history = redo
+        ? &window_redo_history[slot]
+        : &window_undo_history[slot];
+    destination_history = redo
+        ? &window_undo_history[slot]
+        : &window_redo_history[slot];
+    target = *source_history;
+    if (!target)
+    {
+        return 0;
+    }
+
+    inverse = (DocumentHistoryEntry *)malloc(sizeof(DocumentHistoryEntry));
+    if (!inverse
+        || !clone_castle_document(
+            &target->document,
+            &new_baseline.document
+        ))
+    {
+        free(inverse);
+        app_logger_write("Unable to allocate document history restoration.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        return 0;
+    }
+
+    destination_document = &window_documents[slot];
+    inverse->document = *destination_document;
+    inverse->selected_castle = window_selected_castles[slot];
+    inverse->next = *destination_history;
+    *destination_history = inverse;
+
+    new_baseline.selected_castle = target->selected_castle;
+    new_baseline.next = 0;
+    castle_data_document_destroy(&window_history_baselines[slot].document);
+    window_history_baselines[slot] = new_baseline;
+
+    *destination_document = target->document;
+    target->document.castles = 0;
+    target->document.castle_count = 0;
+    *source_history = target->next;
+    free(target);
+
+    window_selected_castles[slot] = new_baseline.selected_castle;
+    if (window_selected_castles[slot]
+        >= window_documents[slot].castle_count)
+    {
+        window_selected_castles[slot] =
+            window_documents[slot].castle_count > 0
+                ? window_documents[slot].castle_count - 1
+                : 0;
+    }
+    window_scroll_x[slot] = 0;
+    window_scroll_y[slot] = 0;
+    window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
+    window_selected_object_index[slot] = 0;
+    window_edge_hover_index[slot] = -1;
+    clear_polygon_creation_for_history(slot);
+    window_modified[slot] = 1;
+    update_castle_scroll_state(slot);
+    refresh_modified_window_title(slot);
+    window_redraw_pending[slot] = 1;
+    app_logger_write(redo ? "Redid document change." : "Undid document change.");
+    return 1;
+}
+
+/**
+ * Restores the active document's previous content snapshot.
+ *
+ * @return Non-zero if a snapshot was restored.
+ */
+short document_window_undo(void)
+{
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0)
+    {
+        return 0;
+    }
+    return restore_document_history(slot, 0);
+}
+
+/**
+ * Restores the active document's next content snapshot.
+ *
+ * @return Non-zero if a snapshot was restored.
+ */
+short document_window_redo(void)
+{
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0)
+    {
+        return 0;
+    }
+    return restore_document_history(slot, 1);
+}
+
+/**
+ * Draws restored documents after the event loop has updated menus and palette.
+ */
+void document_window_flush_pending_redraws(void)
+{
+    short slot;
+
+    for (slot = 0; slot < MAX_DOCUMENT_WINDOWS; slot++)
+    {
+        if (window_redraw_pending[slot] && window_handles[slot] != 0)
+        {
+            if (redraw_document_work_area(slot))
+            {
+                window_redraw_pending[slot] = 0;
+            }
+            else
+            {
+                app_logger_write(
+                    "Unable to redraw document after undo or redo."
+                );
+            }
+        }
+    }
+}
+
+/**
  * Checks whether at least one document window is open.
  *
  * @return Non-zero if a document window is open.
@@ -5558,7 +6137,7 @@ short document_window_adjust_resource(
         (*value)--;
     }
 
-    window_modified[slot] = 1;
+    record_document_change(slot);
     refresh_modified_window_title(slot);
     property_palette_refresh();
     if (resource != DOCUMENT_RESOURCE_PEOPLE
@@ -5648,7 +6227,7 @@ short document_window_set_resource(
     }
 
     *current_value = value;
-    window_modified[slot] = 1;
+    record_document_change(slot);
     refresh_modified_window_title(slot);
     property_palette_refresh();
     if (resource != DOCUMENT_RESOURCE_PEOPLE
@@ -5827,7 +6406,7 @@ short document_window_add_money_storage(void)
     update_castle_scroll_state(slot);
 
     /* Mark document as modified */
-    window_modified[slot] = 1;
+    record_document_change(slot);
 
     /* Update window title to show modification */
     {
@@ -5902,7 +6481,7 @@ short document_window_add_powder_storage(void)
     update_castle_scroll_state(slot);
 
     /* Mark document as modified */
-    window_modified[slot] = 1;
+    record_document_change(slot);
 
     /* Update window title to show modification */
     {
@@ -5977,7 +6556,7 @@ short document_window_add_cannonball_storage(void)
     update_castle_scroll_state(slot);
 
     /* Mark document as modified */
-    window_modified[slot] = 1;
+    record_document_change(slot);
 
     /* Update window title to show modification */
     {
@@ -6076,7 +6655,7 @@ short document_window_add_throne(void)
     update_castle_scroll_state(slot);
 
     /* Mark document as modified */
-    window_modified[slot] = 1;
+    record_document_change(slot);
 
     /* Update window title to show modification */
     {
@@ -6149,7 +6728,7 @@ short document_window_add_wind_vane(void)
     update_castle_scroll_state(slot);
 
     /* Mark document as modified */
-    window_modified[slot] = 1;
+    record_document_change(slot);
 
     /* Update window title to show modification */
     {
@@ -6229,7 +6808,7 @@ short document_window_add_cannon(void)
             update_castle_scroll_state(slot);
 
             /* Mark document as modified */
-            window_modified[slot] = 1;
+            record_document_change(slot);
 
             /* Update window title to show modification */
             {
@@ -6542,7 +7121,7 @@ short document_window_remove_selected_object(void)
         window_selected_object_type[slot] = CASTLE_OBJECT_NONE;
         window_selected_object_index[slot] = 0;
         update_castle_scroll_state(slot);
-        window_modified[slot] = 1;
+        record_document_change(slot);
         app_logger_write("Selected object removed from castle.");
 
         /* Redraw the work area */
@@ -6771,7 +7350,7 @@ short document_window_remove_castle(void)
         return 0;
     }
     clear_polygon_creation(slot);
-    window_modified[slot] = 1;
+    record_document_change(slot);
 
     if (window_documents[slot].castle_count == 0)
     {
@@ -6873,7 +7452,7 @@ short document_window_add_castle(void)
     window_scroll_x[slot] = 0;
     window_scroll_y[slot] = 0;
     update_castle_scroll_state(slot);
-    window_modified[slot] = 1;
+    record_document_change(slot);
 
     if (!format_castle_title(
         slot,
@@ -7378,6 +7957,7 @@ void document_window_shutdown(void)
             close_window(index);
         }
         clear_polygon_creation(index);
+        clear_document_history(index);
         castle_data_document_destroy(&window_documents[index]);
         window_has_castle_document[index] = 0;
         window_modified[index] = 0;
