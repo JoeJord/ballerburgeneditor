@@ -95,7 +95,18 @@ typedef struct
 } CastleDataDrawing;
 
 /**
- * Parsed geometry, objects, storage areas, and initial resources for a castle.
+ * One cached validation finding owned by a castle.
+ */
+typedef struct
+{
+    /** Free-string resource ID containing the finding description. */
+    short message_id;
+    /** Non-zero when the finding is a warning rather than an error. */
+    short is_warning;
+} CastleDataProblem;
+
+/**
+ * Parsed castle data and transient validation state not written to BALLER.DAT.
  */
 typedef struct
 {
@@ -114,6 +125,12 @@ typedef struct
     int reserved[CASTLE_DATA_RESERVED_VALUE_COUNT];
     CastleDataDrawing *drawing;
     size_t drawing_count;
+    /** Non-zero when analysis_problems matches the current castle contents. */
+    short analysis_current;
+    /** Owned findings from the most recent successful analysis. */
+    CastleDataProblem *analysis_problems;
+    /** Number of entries in analysis_problems. */
+    size_t analysis_problem_count;
 } CastleDataCastle;
 
 /**

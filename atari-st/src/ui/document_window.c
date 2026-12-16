@@ -1,5 +1,6 @@
 #include <gem.h>
 #include <limits.h>
+#include <stdint.h>
 #include <osbind.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -10,6 +11,7 @@
 #include "app_logger.h"
 #include "app_resources.h"
 #include "castle_data.h"
+#include "castle_validator.h"
 #include "document_window.h"
 #include "file_open.h"
 #include "property_palette.h"
@@ -140,6 +142,8 @@ static CastleDataDocument window_documents[MAX_DOCUMENT_WINDOWS];
 static short window_has_castle_document[MAX_DOCUMENT_WINDOWS];
 /** Index of the castle currently shown in each document window. */
 static size_t window_selected_castles[MAX_DOCUMENT_WINDOWS];
+/** Revision counter incremented on each document change per window. */
+static unsigned long window_castle_revisions[MAX_DOCUMENT_WINDOWS];
 /** Stable, per-window title buffers passed to AES for WF_NAME. */
 static char window_titles[MAX_DOCUMENT_WINDOWS][CASTLE_TITLE_BUFFER_SIZE];
 /** Basename of the DAT file associated with each document window. */
@@ -433,21 +437,45 @@ static short clone_castle_document(
         *destination_castle = *source_castle;
         destination_castle->drawing = 0;
         destination_castle->drawing_count = 0;
-        if (source_castle->drawing_count == 0)
-        {
-            continue;
-        }
+        destination_castle->analysis_problems = 0;
 
-        destination_castle->drawing = (CastleDataDrawing *)calloc(
-            source_castle->drawing_count,
-            sizeof(CastleDataDrawing)
-        );
-        if (!destination_castle->drawing)
+        if (source_castle->drawing_count > 0
+            && source_castle->drawing_count
+                > SIZE_MAX / sizeof(CastleDataDrawing))
         {
             castle_data_document_destroy(destination);
             return 0;
         }
-        destination_castle->drawing_count = source_castle->drawing_count;
+        if (source_castle->drawing_count > 0)
+        {
+            destination_castle->drawing = (CastleDataDrawing *)malloc(
+                source_castle->drawing_count * sizeof(CastleDataDrawing)
+            );
+            if (!destination_castle->drawing)
+            {
+                castle_data_document_destroy(destination);
+                return 0;
+            }
+            memcpy(
+                destination_castle->drawing,
+                source_castle->drawing,
+                source_castle->drawing_count * sizeof(CastleDataDrawing)
+            );
+            destination_castle->drawing_count =
+                source_castle->drawing_count;
+        }
+        for (drawing_index = 0;
+             drawing_index < source_castle->drawing_count;
+             drawing_index++)
+        {
+            CastleDataDrawing *destination_drawing =
+                &destination_castle->drawing[drawing_index];
+
+            if (destination_drawing->type == CASTLE_DATA_DRAW_POLYGON)
+            {
+                destination_drawing->value.polygon.points = 0;
+            }
+        }
         for (drawing_index = 0;
              drawing_index < source_castle->drawing_count;
              drawing_index++)
@@ -457,34 +485,59 @@ static short clone_castle_document(
             CastleDataDrawing *destination_drawing =
                 &destination_castle->drawing[drawing_index];
 
-            *destination_drawing = *source_drawing;
-            if (source_drawing->type == CASTLE_DATA_DRAW_POLYGON)
+            if (source_drawing->type == CASTLE_DATA_DRAW_POLYGON
+                && source_drawing->value.polygon.point_count > 0)
             {
-                destination_drawing->value.polygon.points = 0;
-                if (source_drawing->value.polygon.point_count > 0)
+                if (source_drawing->value.polygon.point_count
+                    > SIZE_MAX / sizeof(CastleDataPoint))
                 {
-                    size_t point_index;
-
-                    destination_drawing->value.polygon.points =
-                        (CastleDataPoint *)calloc(
-                            source_drawing->value.polygon.point_count,
-                            sizeof(CastleDataPoint)
-                        );
-                    if (!destination_drawing->value.polygon.points)
-                    {
-                        castle_data_document_destroy(destination);
-                        return 0;
-                    }
-                    for (point_index = 0;
-                         point_index
-                            < source_drawing->value.polygon.point_count;
-                         point_index++)
-                    {
-                        destination_drawing->value.polygon.points[point_index] =
-                            source_drawing->value.polygon.points[point_index];
-                    }
+                    castle_data_document_destroy(destination);
+                    return 0;
                 }
+                destination_drawing->value.polygon.points =
+                    (CastleDataPoint *)malloc(
+                        source_drawing->value.polygon.point_count
+                            * sizeof(CastleDataPoint)
+                    );
+                if (!destination_drawing->value.polygon.points)
+                {
+                    castle_data_document_destroy(destination);
+                    return 0;
+                }
+                memcpy(
+                    destination_drawing->value.polygon.points,
+                    source_drawing->value.polygon.points,
+                    source_drawing->value.polygon.point_count
+                        * sizeof(CastleDataPoint)
+                );
             }
+        }
+        if (source_castle->analysis_problem_count > 0)
+        {
+            if (source_castle->analysis_problem_count
+                > SIZE_MAX / sizeof(CastleDataProblem))
+            {
+                castle_data_document_destroy(destination);
+                return 0;
+            }
+            destination_castle->analysis_problems =
+                (CastleDataProblem *)malloc(
+                    source_castle->analysis_problem_count
+                        * sizeof(CastleDataProblem)
+                );
+            if (!destination_castle->analysis_problems)
+            {
+                castle_data_document_destroy(destination);
+                return 0;
+            }
+            memcpy(
+                destination_castle->analysis_problems,
+                source_castle->analysis_problems,
+                source_castle->analysis_problem_count
+                    * sizeof(CastleDataProblem)
+            );
+            destination_castle->analysis_problem_count =
+                source_castle->analysis_problem_count;
         }
     }
     return 1;
@@ -673,7 +726,18 @@ static void record_document_change(short slot)
 {
     CastleDataDocument current_document;
     DocumentHistoryEntry *entry;
+    CastleDataCastle *castle;
 
+    if (window_has_castle_document[slot]
+        && window_selected_castles[slot]
+            < window_documents[slot].castle_count)
+    {
+        castle = &window_documents[slot].castles[
+            window_selected_castles[slot]
+        ];
+        castle->analysis_current = 0;
+    }
+    window_castle_revisions[slot]++;
     window_modified[slot] = 1;
     if (!window_history_initialized[slot])
     {
@@ -5441,6 +5505,7 @@ static short create_document_window(
         window_has_file_path[slot] = 0;
         window_modified[slot] = 0;
     }
+    window_castle_revisions[slot]++;
     restore_bounds[slot].g_x = x;
     restore_bounds[slot].g_y = y;
     restore_bounds[slot].g_w = width;
@@ -5802,7 +5867,12 @@ static short restore_document_history(short slot, short redo)
     DocumentHistoryEntry *inverse;
     DocumentHistoryEntry new_baseline;
     CastleDataDocument *destination_document;
+    CastleDataCastle *castle;
+    CastleDataProblem *preserved_analysis_problems;
+    size_t preserved_analysis_problem_count;
 
+    preserved_analysis_problems = 0;
+    preserved_analysis_problem_count = 0;
     source_history = redo
         ? &window_redo_history[slot]
         : &window_undo_history[slot];
@@ -5833,6 +5903,15 @@ static short restore_document_history(short slot, short redo)
     inverse->selected_castle = window_selected_castles[slot];
     inverse->next = *destination_history;
     *destination_history = inverse;
+    if (inverse->selected_castle < inverse->document.castle_count)
+    {
+        castle = &inverse->document.castles[inverse->selected_castle];
+        preserved_analysis_problems = castle->analysis_problems;
+        preserved_analysis_problem_count = castle->analysis_problem_count;
+        castle->analysis_current = 0;
+        castle->analysis_problems = 0;
+        castle->analysis_problem_count = 0;
+    }
 
     new_baseline.selected_castle = target->selected_castle;
     new_baseline.next = 0;
@@ -5842,6 +5921,7 @@ static short restore_document_history(short slot, short redo)
     *destination_document = target->document;
     target->document.castles = 0;
     target->document.castle_count = 0;
+    window_castle_revisions[slot]++;
     *source_history = target->next;
     free(target);
 
@@ -5853,6 +5933,20 @@ static short restore_document_history(short slot, short redo)
             window_documents[slot].castle_count > 0
                 ? window_documents[slot].castle_count - 1
                 : 0;
+    }
+    if (window_documents[slot].castle_count > 0)
+    {
+        castle = &window_documents[slot].castles[
+            window_selected_castles[slot]
+        ];
+        free(castle->analysis_problems);
+        castle->analysis_problems = preserved_analysis_problems;
+        castle->analysis_problem_count = preserved_analysis_problem_count;
+        castle->analysis_current = 0;
+    }
+    else
+    {
+        free(preserved_analysis_problems);
     }
     window_scroll_x[slot] = 0;
     window_scroll_y[slot] = 0;
@@ -6054,6 +6148,79 @@ short document_window_get_resources(
     *cannonballs = castle->resources.cannonballs;
     *people = castle->resources.people;
     return 1;
+}
+
+/**
+ * Returns the active document's selected castle for read-only inspection.
+ *
+ * @return Active castle, or null when no castle is selected.
+ */
+const CastleDataCastle *document_window_get_active_castle(void)
+{
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    return &window_documents[slot].castles[window_selected_castles[slot]];
+}
+
+/**
+ * Analyzes the active castle and stores findings on that castle.
+ *
+ * @return Non-zero if analysis completed successfully.
+ */
+short document_window_analyze_active_castle(void)
+{
+    CastleDataCastle *castle;
+    CastleProblemList problems = { 0, 0, 0 };
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    if (castle->analysis_current)
+    {
+        return 1;
+    }
+    if (!castle_validator_validate(castle, &problems))
+    {
+        app_logger_write("Unable to allocate castle validation findings.");
+        app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+        castle_validator_destroy(&problems);
+        return 0;
+    }
+
+    free(castle->analysis_problems);
+    castle->analysis_problems = problems.items;
+    castle->analysis_problem_count = problems.count;
+    castle->analysis_current = 1;
+    return 1;
+}
+
+/**
+ * Returns the active document's castle-content revision.
+ *
+ * @return Revision that changes after edits or history restoration.
+ */
+unsigned long document_window_get_active_castle_revision(void)
+{
+    short active_handle;
+    short slot;
+
+    slot = find_active_document(&active_handle);
+    return slot < 0 ? 0 : window_castle_revisions[slot];
 }
 
 /**

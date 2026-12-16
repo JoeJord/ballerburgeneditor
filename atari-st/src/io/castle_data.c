@@ -580,6 +580,10 @@ static void destroy_castle(CastleDataCastle *castle)
     free(castle->drawing);
     castle->drawing = 0;
     castle->drawing_count = 0;
+    free(castle->analysis_problems);
+    castle->analysis_problems = 0;
+    castle->analysis_problem_count = 0;
+    castle->analysis_current = 0;
 }
 
 /**

@@ -4,6 +4,8 @@
 #include <stddef.h>
 #include <gem.h>
 
+#include "castle_data.h"
+
 /**
  * Direction used to navigate the active document's castle collection.
  */
@@ -139,6 +141,27 @@ short document_window_get_resources(
     int *cannonballs,
     int *people
 );
+
+/**
+ * Returns the active document's selected castle for read-only inspection.
+ *
+ * @return Active castle, or null when no castle is selected.
+ */
+const CastleDataCastle *document_window_get_active_castle(void);
+
+/**
+ * Returns the active document's castle-content revision.
+ *
+ * @return Revision that changes after edits or history restoration.
+ */
+unsigned long document_window_get_active_castle_revision(void);
+
+/**
+ * Analyzes the active castle and caches its findings with that castle.
+ *
+ * @return Non-zero if analysis completed successfully.
+ */
+short document_window_analyze_active_castle(void);
 
 /**
  * Increments or decrements one active-castle resource value by one.

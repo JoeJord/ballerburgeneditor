@@ -14,13 +14,15 @@ provides the menu's `OBJECT` tree and handles the resulting AES messages.
 | `src/io/file_open.c` | Shows the GEM file selector for DAT files and returns the selected path. |
 | `src/io/file_open.h` | Declares the DAT file selection entry point. |
 | `src/io/castle_data.c` | Parses and validates BALLER.DAT numeric castle records and drawing commands, removes castles from documents, and adds new castles with default values. |
-| `src/io/castle_data.h` | Defines the owned castle model, parser interface, castle removal, and castle addition functions. |
+| `src/io/castle_data.h` | Defines the owned castle model, per-castle transient validation state, parser interface, castle removal, and castle addition functions. |
 | `src/ui/menu.c` | Gets and installs the `MAIN` menu tree, translates AES selections and keyboard shortcuts into application actions, updates enabled menu-item states, and releases the resource. |
 | `src/ui/menu.h` | Declares the menu action contract and menu state update functions used by the application event loop. |
 | `src/ui/toolbar.c` | Displays the fixed toolbar below the menu using its RSC free images, and maps clicks to application actions, including Undo and Redo. |
 | `src/ui/toolbar.h` | Declares toolbar lifecycle, input, and layout functions. |
-| `src/ui/property_palette.c` | Displays the fixed, non-closable resource palette beside document windows, redraws the active castle's starting resources, and handles +/- adjustments. |
+| `src/ui/property_palette.c` | Displays the fixed, non-closable, full-height resource palette beside document windows, redraws the active castle's starting resources, and presents a scrollable table of validation findings. |
 | `src/ui/property_palette.h` | Declares property-palette lifecycle, layout, redraw, and click functions. |
+| `src/ui/castle_validator.c` | Checks the active castle's required elements, the Java editor's 200-coordinate horizontal element span, starting resources, placement, and geometry overlaps, returning resource-backed findings. |
+| `src/ui/castle_validator.h` | Declares the validation result model and castle validation lifecycle. |
 | `src/ui/util/ui_utils.c` | Provides shared UI utility functions, including nested GEM screen-update locks and mouse-cursor visibility coordination. |
 | `src/ui/util/ui_utils.h` | Documents and declares shared UI utility functions. |
 | `src/ui/about_dialog.c` | Retrieves and displays the `DLG_ABOUT` dialog tree. |
@@ -55,14 +57,44 @@ then invokes the corresponding feature module.
    File actions and Quit objects are selectable, and installs the tree with
    `menu_bar()`.
    `toolbar_show()` then opens a fixed toolbar directly below the menu bar.
-   `property_palette_show()` opens the fixed, borderless property palette below
-   the toolbar at the right edge. Its window has no close or move controls;
-   document windows are constrained to the remaining left-side work area.
+   `property_palette_show()` opens the fixed, borderless, full-height property
+   palette below the toolbar at the right edge. Its window has no close or move
+   controls, and document windows are constrained to the remaining left-side
+   work area.
    The property palette reads its title, four property labels, and +/- button
    labels from free strings 4-10 in `BALLERED.RSC` (`MSG_PROP_TITLE`,
    `MSG_PROP_MONEY`, `MSG_PROP_POWDER`, `MSG_PROP_BALLS`, `MSG_PROP_PEOPLE`,
-   `MSG_PROP_DEC`, and `MSG_PROP_INC`). Startup fails explicitly if one is
-   missing.
+   `MSG_PROP_DEC`, and `MSG_PROP_INC`); the analysis button uses free string 53
+   (`MSG_ANALYZE`). Its lower section displays a
+   scrollable table headed by `MSG_PROB_TITLE`, `MSG_PROB_TYPE`, and
+   `MSG_PROB_DESC`, with a `MSG_ANALYZE` button to start validation manually.
+   The table scrolls vertically through findings and horizontally through long
+   descriptions. Each castle owns a transient analysis-current flag and its
+   cached findings; document edits invalidate only the edited castle while
+   retaining its previous findings. Undo/redo retains the restored castle's
+   findings from before the history operation and marks the selected castle's
+   analysis stale. Navigating to another castle displays its saved findings
+   without analyzing it. The analyze button and its label use the
+   light disabled style whenever analysis is not available. The busy-bee cursor
+   is shown while the active castle is analyzed.
+   `castle_validator.c` validates only the active castle when requested. Its
+   width check measures the span of polygon
+   vertices and positioned elements against the Java editor's 200-coordinate
+   limit; it does not use the castle's nominal file width. It identifies walls
+   using the Java editor's pattern-fill and masonry-index pair. Findings are
+   cached per castle with undo snapshots, so ordinary redraw
+   messages do not repeat geometry validation. It matches the Java validator's
+   overlap checks for positioned objects and polygons against objects, as well as its
+   object-inside-wall checks. Polygon-to-polygon overlap checks are omitted,
+   matching Java behavior. Polygon-object intersection follows Java
+   `Path2D.intersects` interior-overlap semantics, so boundary-only contact is
+   not reported. It first rejects polygon
+   bounds that cannot intersect the object and skips polygon edges whose
+   bounds miss it, reducing exact geometry checks. The descriptions
+   use the `MSG_MISS_*`, `MSG_CASTLE_WIDE`, `MSG_OVER_*`, `MSG_OUT_*`,
+   `MSG_ZERO_*`, and `MSG_NO_CANNONS` free strings. Missing cannons and zero
+   starting resources are warnings; the remaining findings are errors. Startup
+   fails explicitly if a required palette or problems string is missing.
    `main()` restores the standard arrow cursor with `graf_mouse()`, since the
    application cursor is startup state rather than menu behavior.
 4. `evnt_multi()` waits for AES messages, toolbar and property-palette mouse clicks, keyboard
@@ -254,8 +286,10 @@ must be reflected by regenerating that header.
 ## Build
 
 From the workspace root, run `.\ballerburgeneditor\atari-st\build.bat`.
-The script compiles all ten C implementation files, links against GEMlib,
+The script compiles all thirteen C implementation files, links against GEMlib,
 and copies `BALLERED.RSC` beside the executable. Both it and the Makefile create
 `out\artifacts` under the Atari editor project and place both
 `ballered.prg` and `BALLERED.RSC` there. TOS must be able to find the resource
 file in the application's current directory at startup.
+Run `make test` from the Atari editor directory to execute the parser and
+castle-validation tests.
