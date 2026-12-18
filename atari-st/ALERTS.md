@@ -41,7 +41,9 @@ a message text creates a line break.
 | `ALR_TOOL_OPEN` | `[1][Die Werkzeugleiste kann nicht&#124;geöffnet werden.][Beenden]` | `[1][Unable to open the toolbar.][Quit]` |
 | `ALR_TOOL_CLOSE` | `[1][Die Werkzeugleiste kann nicht&#124;geschlossen werden.][OK]` | `[1][Unable to close the toolbar.][OK]` |
 | `ALR_TOOL_DELETE` | `[1][Die Werkzeugleiste kann nicht&#124;gelöscht werden.][OK]` | `[1][Unable to delete the toolbar.][OK]` |
-| `ALR_UNSAVED_CHANGES` | `[1][Änderungen vor dem&#124;Schließen speichern?][Abbrechen&#124;Verwerfen&#124;Speichern]` | `[2][Save changes before closing?][Cancle&#124;Discard&#124;Save]` |
+| `ALR_UNSAVED_CHANGES` | `[2][Änderungen vor dem&#124;Schließen speichern?][Abbrechen&#124;Verwerfen&#124;Speichern]` | `[2][Save changes before closing?][Cancle&#124;Discard&#124;Save]` |
+| `ALR_ANALYSE_PROB` | `[2][Wollen Sie vor dem Speichern&#124;analysieren, ob es Probleme&#124;mit den Burgen gibt?][Nein&#124;Ja]` | `[2][Would you like to check for&#124;any issues with the castles&#124;before saving?][No&#124;Yes]` |
+| `ALR_PROB_EXISTS` | `[2][Es gibt offene Probleme.&#124;Wollen Sie die Datei&#124;wirklich speichern?&#124;Das Spiel funkioniert damit&#124;möglicherweise nicht!][Abbrechen&#124;Speichern]` | `[2][There are unresolved problems.&#124;Do you really want to save&#124;the file?&#124;The game may not work with it!][Cancel&#124;Save]` |
 
 ## Alert when the resource file is unavailable
 

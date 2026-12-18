@@ -45,7 +45,7 @@
 /** Height of the problems table's column-header row. */
 #define PROPERTY_PALETTE_PROBLEMS_HEADER_HEIGHT 23
 /** Width of the type column in the problems table. */
-#define PROPERTY_PALETTE_PROBLEMS_TYPE_WIDTH 38
+#define PROPERTY_PALETTE_PROBLEMS_TYPE_WIDTH 37
 /** Width reserved for the problems table's vertical scrollbar. */
 #define PROPERTY_PALETTE_PROBLEMS_SCROLLBAR_WIDTH 16
 /** Height reserved for the problems table's horizontal scrollbar. */
@@ -740,7 +740,7 @@ static short redraw_palette(const GRECT *redraw_area)
             table_bottom = palette_bounds.g_y + palette_bounds.g_h - 1;
             scrollbar_left = palette_bounds.g_x + palette_bounds.g_w
                 - PROPERTY_PALETTE_PROBLEMS_SCROLLBAR_WIDTH;
-            table_right = scrollbar_left - 1;
+            table_right = palette_bounds.g_x + palette_bounds.g_w - 1;
             column_divider = palette_bounds.g_x
                 + PROPERTY_PALETTE_PROBLEMS_TYPE_WIDTH;
             scrollbar_top = problem_body_top;
@@ -1509,7 +1509,7 @@ short property_palette_handle_click(short x, short y)
     table_bottom = palette_bounds.g_y + palette_bounds.g_h - 1;
     scrollbar_left = palette_bounds.g_x + palette_bounds.g_w
         - PROPERTY_PALETTE_PROBLEMS_SCROLLBAR_WIDTH;
-    table_right = scrollbar_left - 1;
+    table_right = palette_bounds.g_x + palette_bounds.g_w - 1;
     column_divider = palette_bounds.g_x
         + PROPERTY_PALETTE_PROBLEMS_TYPE_WIDTH;
     horizontal_scrollbar_top = table_bottom

@@ -164,6 +164,27 @@ unsigned long document_window_get_active_castle_revision(void);
 short document_window_analyze_active_castle(void);
 
 /**
+ * Checks whether any castle in the active document needs analysis.
+ *
+ * @return Non-zero if at least one castle has stale analysis.
+ */
+short document_window_has_stale_analysis(void);
+
+/**
+ * Analyzes all castles in the active document that have stale analysis.
+ *
+ * @return Non-zero if all analyses completed successfully.
+ */
+short document_window_analyze_all_stale_castles(void);
+
+/**
+ * Checks whether any castle in the active document has validation problems.
+ *
+ * @return Non-zero if at least one castle has problems.
+ */
+short document_window_has_problems(void);
+
+/**
  * Increments or decrements one active-castle resource value by one.
  *
  * Values remain non-negative and storage-backed resources cannot exceed

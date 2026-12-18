@@ -141,6 +141,8 @@
 #define ALR_TOOL_CLOSE 86  /* Free string in the resource */
 #define ALR_TOOL_DELETE 87  /* Free string in the resource */
 #define ALR_UNSAVED_CHAN 88  /* Free string in the resource */
+#define ALR_PROB_EXISTS 89  /* Free string in the resource */
+#define ALR_ANALYZE_PROB 90  /* Free string in the resource */
 
 #define IC_QUIT  0   /* Icon for application exit */
 #define IC_FILE_NEW 1   /* Icon for new file */

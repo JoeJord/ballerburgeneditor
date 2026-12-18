@@ -6210,6 +6210,118 @@ short document_window_analyze_active_castle(void)
 }
 
 /**
+ * Checks whether any castle in the active document needs analysis.
+ *
+ * @return Non-zero if at least one castle has stale analysis.
+ */
+short document_window_has_stale_analysis(void)
+{
+    short active_handle;
+    short slot;
+    size_t castle_index;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    for (castle_index = 0; castle_index < window_documents[slot].castle_count;
+         castle_index++)
+    {
+        if (!window_documents[slot].castles[castle_index].analysis_current)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
+ * Analyzes all castles in the active document that have stale analysis.
+ *
+ * @return Non-zero if all analyses completed successfully.
+ */
+short document_window_analyze_all_stale_castles(void)
+{
+    short active_handle;
+    short slot;
+    size_t castle_index;
+    CastleDataCastle *castle;
+    CastleProblemList problems = { 0, 0, 0 };
+    short success;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    graf_mouse(BUSY_BEE, 0);
+    success = 1;
+    for (castle_index = 0; castle_index < window_documents[slot].castle_count;
+         castle_index++)
+    {
+        castle = &window_documents[slot].castles[castle_index];
+        if (castle->analysis_current)
+        {
+            continue;
+        }
+        problems.count = 0;
+        problems.items = 0;
+        problems.capacity = 0;
+        if (!castle_validator_validate(castle, &problems))
+        {
+            app_logger_write("Unable to allocate castle validation findings.");
+            graf_mouse(ARROW, 0);
+            app_alerts_show(APP_ALERT_DAT_MEMORY_EXHAUSTED);
+            graf_mouse(BUSY_BEE, 0);
+            castle_validator_destroy(&problems);
+            success = 0;
+            continue;
+        }
+
+        free(castle->analysis_problems);
+        castle->analysis_problems = problems.items;
+        castle->analysis_problem_count = problems.count;
+        castle->analysis_current = 1;
+    }
+    graf_mouse(ARROW, 0);
+    return success;
+}
+
+/**
+ * Checks whether any castle in the active document has validation problems.
+ *
+ * @return Non-zero if at least one castle has problems.
+ */
+short document_window_has_problems(void)
+{
+    short active_handle;
+    short slot;
+    size_t castle_index;
+
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    for (castle_index = 0; castle_index < window_documents[slot].castle_count;
+         castle_index++)
+    {
+        if (window_documents[slot].castles[castle_index].analysis_problem_count > 0)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/**
  * Returns the active document's castle-content revision.
  *
  * @return Revision that changes after edits or history restoration.
@@ -7448,6 +7560,35 @@ short document_window_save(short force_dialog)
         }
         sprintf(full_path, "%c:\\%s\\%s", 'A' + drive, directory, window_file_names[slot]);
         save_path = full_path;
+    }
+
+    if (document_window_has_stale_analysis())
+    {
+        short alert_result;
+
+        alert_result = app_alerts_show(APP_ALERT_ANALYZE_PROB);
+        if (alert_result == 2)
+        {
+            app_logger_write("User requested analysis before save.");
+            document_window_analyze_all_stale_castles();
+        }
+        else
+        {
+            app_logger_write("User declined analysis.");
+        }
+    }
+
+    if (document_window_has_problems())
+    {
+        short prob_alert_result;
+
+        prob_alert_result = app_alerts_show(APP_ALERT_PROB_EXISTS);
+        if (prob_alert_result == 1)
+        {
+            app_logger_write("User cancelled save due to problems.");
+            return 0;
+        }
+        app_logger_write("User chose to save despite problems.");
     }
 
     write_result = castle_data_write(save_path, &window_documents[slot]);

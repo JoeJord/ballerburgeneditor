@@ -73,6 +73,10 @@ extern const char APP_ALERT_TOOLBAR_WINDOW_CLOSE_FAILED[];
 extern const char APP_ALERT_TOOLBAR_WINDOW_DELETE_FAILED[];
 /** Alert shown when closing a document with unsaved changes. */
 extern const char APP_ALERT_UNSAVED_CHANGES[];
+/** Alert shown when prompting for analysis after save. */
+extern const char APP_ALERT_ANALYZE_PROB[];
+/** Alert shown when problems exist after analysis. */
+extern const char APP_ALERT_PROB_EXISTS[];
 
 /**
  * Displays an AES alert with the standard alert icon.

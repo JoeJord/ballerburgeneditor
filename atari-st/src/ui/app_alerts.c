@@ -49,6 +49,8 @@ static const AppAlertResource alert_resources[] = {
     { APP_ALERT_TOOLBAR_WINDOW_CLOSE_FAILED, ALR_TOOL_CLOSE },
     { APP_ALERT_TOOLBAR_WINDOW_DELETE_FAILED, ALR_TOOL_DELETE },
     { APP_ALERT_UNSAVED_CHANGES, ALR_UNSAVED_CHAN },
+    { APP_ALERT_ANALYZE_PROB, ALR_ANALYZE_PROB },
+    { APP_ALERT_PROB_EXISTS, ALR_PROB_EXISTS },
     { 0, 0 }
 };
 
@@ -173,3 +175,7 @@ const char APP_ALERT_TOOLBAR_WINDOW_DELETE_FAILED[] =
     "[1][Unable to delete the toolbar.][OK]";
 const char APP_ALERT_UNSAVED_CHANGES[] =
     "[2][Save changes before closing?][Cancel|Discard|Save]";
+const char APP_ALERT_ANALYZE_PROB[] =
+    "[1][Perform analysis?][No|Yes]";
+const char APP_ALERT_PROB_EXISTS[] =
+    "[2][Problems were found.|Save anyway?][Cancel|Save]";
