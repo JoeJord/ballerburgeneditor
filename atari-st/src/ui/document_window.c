@@ -176,6 +176,12 @@ static short window_drag_resource_corner[MAX_DOCUMENT_WINDOWS];
 static int window_drag_original_width[MAX_DOCUMENT_WINDOWS];
 /** Original resource-area height captured when a corner resize starts. */
 static int window_drag_original_height[MAX_DOCUMENT_WINDOWS];
+/** Previous resource-area position during drag (for clearing old position). */
+static CastleDataPoint window_drag_prev_position[MAX_DOCUMENT_WINDOWS];
+/** Previous resource-area size during drag (for clearing old position). */
+static CastleDataSize window_drag_prev_size[MAX_DOCUMENT_WINDOWS];
+/** Whether previous position/size has been initialized during drag. */
+static short window_drag_prev_initialized[MAX_DOCUMENT_WINDOWS];
 /** Horizontal scroll offset of the scaled castle content in pixels. */
 static long long window_scroll_x[MAX_DOCUMENT_WINDOWS];
 /** Vertical scroll offset of the scaled castle content in pixels. */
@@ -346,6 +352,11 @@ static short set_window_bounds(short handle, const GRECT *bounds);
 static short set_window_top(short handle);
 static short redraw_document_work_area(short slot);
 static short redraw_resource_area(short slot, DocumentResourceKind resource);
+static short redraw_resource_area_at_position(
+    short slot,
+    const CastleDataPoint *position,
+    const CastleDataSize *storage
+);
 static void refresh_modified_window_title(short slot);
 static void closest_point_on_segment(
     long long query_x,
@@ -3581,6 +3592,7 @@ static void handle_object_click(
         window_drag_start_y[slot] = mouse_y;
         window_drag_start_origin_x[slot] = origin_x;
         window_drag_start_baseline_y[slot] = baseline_y;
+        window_drag_prev_initialized[slot] = 0;
 
         /* Reset vertex index if not dragging a vertex */
         if (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
@@ -4427,13 +4439,65 @@ static short update_object_position(
     if (updated)
     {
         update_castle_scroll_state(slot);
-        /* Redraw the window to show the updated position */
-        GRECT redraw_area;
-        redraw_area.g_x = work_x;
-        redraw_area.g_y = work_y;
-        redraw_area.g_w = work_width;
-        redraw_area.g_h = work_height;
-        redraw_window(window_handles[slot], &redraw_area);
+        /* Redraw only the affected area for resource objects */
+        if (window_drag_resource_corner[slot] >= 0
+            || window_selected_object_type[slot] == CASTLE_OBJECT_MONEY
+            || window_selected_object_type[slot] == CASTLE_OBJECT_POWDER
+            || window_selected_object_type[slot] == CASTLE_OBJECT_CANNONBALLS)
+        {
+            CastleDataPoint *position = NULL;
+            CastleDataSize *storage = NULL;
+
+            /* Get current position and size */
+            switch (window_selected_object_type[slot])
+            {
+                case CASTLE_OBJECT_MONEY:
+                    position = &castle->money;
+                    storage = &castle->money_storage;
+                    break;
+                case CASTLE_OBJECT_POWDER:
+                    position = &castle->powder;
+                    storage = &castle->powder_storage;
+                    break;
+                case CASTLE_OBJECT_CANNONBALLS:
+                    position = &castle->cannonballs;
+                    storage = &castle->cannonball_storage;
+                    break;
+                default:
+                    break;
+            }
+
+            if (position && storage && castle_data_is_point_set(position))
+            {
+                /* Clear previous position if initialized */
+                if (window_drag_prev_initialized[slot])
+                {
+                    redraw_resource_area_at_position(
+                        slot,
+                        &window_drag_prev_position[slot],
+                        &window_drag_prev_size[slot]
+                    );
+                }
+
+                /* Draw new position */
+                redraw_resource_area_at_position(slot, position, storage);
+
+                /* Store current position for next frame */
+                window_drag_prev_position[slot] = *position;
+                window_drag_prev_size[slot] = *storage;
+                window_drag_prev_initialized[slot] = 1;
+            }
+        }
+        else
+        {
+            /* Other objects - redraw the full window */
+            GRECT redraw_area;
+            redraw_area.g_x = work_x;
+            redraw_area.g_y = work_y;
+            redraw_area.g_w = work_width;
+            redraw_area.g_h = work_height;
+            redraw_window(window_handles[slot], &redraw_area);
+        }
     }
 
     return updated;
@@ -7881,6 +7945,116 @@ static short redraw_resource_area(short slot, DocumentResourceKind resource)
             app_logger_write("Invalid resource store requested for redraw.");
             return 0;
     }
+
+    if (!castle_data_is_point_set(position)
+        || storage->width <= 0 || storage->height <= 0)
+    {
+        return 1;
+    }
+    if (!wind_get(
+        window_handles[slot],
+        WF_WORKXYWH,
+        &work_x,
+        &work_y,
+        &work_width,
+        &work_height
+    ))
+    {
+        app_logger_write("Unable to get document work area for resource redraw.");
+        return 0;
+    }
+
+    origin_x = calculate_castle_origin_x(
+        slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(
+        slot, work_y, work_height, castle);
+    left = castle_screen_x(slot, origin_x, position->x);
+    top = castle_screen_y(
+        slot,
+        baseline_y,
+        (long long)position->y + storage->height
+    ) + 1;
+    right = left + castle_scale_value(slot, storage->width);
+    bottom = top + castle_scale_value(slot, storage->height);
+    padding = RESOURCE_CORNER_MARKER_SIZE / 2 + 1;
+    left -= padding;
+    top -= padding;
+    right += padding;
+    bottom += padding;
+
+    work_right = (long long)work_x + work_width - 1;
+    work_bottom = (long long)work_y + work_height - 1;
+    if (left < work_x)
+    {
+        left = work_x;
+    }
+    if (top < work_y)
+    {
+        top = work_y;
+    }
+    if (right > work_right)
+    {
+        right = work_right;
+    }
+    if (bottom > work_bottom)
+    {
+        bottom = work_bottom;
+    }
+    if (left > right || top > bottom)
+    {
+        return 1;
+    }
+
+    redraw_area.g_x = (short)left;
+    redraw_area.g_y = (short)top;
+    redraw_area.g_w = (short)(right - left + 1);
+    redraw_area.g_h = (short)(bottom - top + 1);
+    redraw_window(window_handles[slot], &redraw_area);
+    return 1;
+}
+
+/**
+ * Redraws a resource area at a specific position and size.
+ *
+ * This is used during drag operations to clear the old position and draw
+ * the new position of a resource area without redrawing the entire castle.
+ *
+ * @param slot Document window slot.
+ * @param position Position of the resource area in castle coordinates.
+ * @param storage Size of the resource area.
+ * @return Non-zero if the affected area was redrawn.
+ */
+static short redraw_resource_area_at_position(
+    short slot,
+    const CastleDataPoint *position,
+    const CastleDataSize *storage
+)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    short padding;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long work_right;
+    long long work_bottom;
+    long long origin_x;
+    long long baseline_y;
+    CastleDataCastle *castle;
+    GRECT redraw_area;
+
+    if (slot < 0 || slot >= MAX_DOCUMENT_WINDOWS
+        || !window_handles[slot]
+        || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
 
     if (!castle_data_is_point_set(position)
         || storage->width <= 0 || storage->height <= 0)
