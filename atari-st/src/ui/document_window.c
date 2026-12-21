@@ -39,7 +39,7 @@
 /** Gap in screen pixels between a selected object and its highlight frame. */
 #define SELECTION_FRAME_PADDING 2
 /** Screen-space margin around an oversized castle. */
-#define CASTLE_SCROLL_MARGIN 12
+#define CASTLE_SCROLL_MARGIN 40
 /** Minimum screen-space gap between a dragged object and a work-area edge. */
 #define DRAG_AUTO_SCROLL_EDGE 12
 /** Scroll distance applied per drag timer tick. */
