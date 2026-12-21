@@ -357,6 +357,10 @@ static short redraw_resource_area_at_position(
     const CastleDataPoint *position,
     const CastleDataSize *storage
 );
+static short redraw_throne_at_position(
+    short slot,
+    const CastleDataPoint *position
+);
 static void refresh_modified_window_title(short slot);
 static void closest_point_on_segment(
     long long query_x,
@@ -4439,7 +4443,7 @@ static short update_object_position(
     if (updated)
     {
         update_castle_scroll_state(slot);
-        /* Redraw only the affected area for resource objects */
+        /* Redraw only the affected area for resource objects and throne */
         if (window_drag_resource_corner[slot] >= 0
             || window_selected_object_type[slot] == CASTLE_OBJECT_MONEY
             || window_selected_object_type[slot] == CASTLE_OBJECT_POWDER
@@ -4485,6 +4489,26 @@ static short update_object_position(
                 /* Store current position for next frame */
                 window_drag_prev_position[slot] = *position;
                 window_drag_prev_size[slot] = *storage;
+                window_drag_prev_initialized[slot] = 1;
+            }
+        }
+        else if (window_selected_object_type[slot] == CASTLE_OBJECT_THRONE)
+        {
+            CastleDataPoint *position = &castle->throne;
+
+            if (castle_data_is_point_set(position))
+            {
+                /* Clear previous position if initialized */
+                if (window_drag_prev_initialized[slot])
+                {
+                    redraw_throne_at_position(slot, &window_drag_prev_position[slot]);
+                }
+
+                /* Draw new position */
+                redraw_throne_at_position(slot, position);
+
+                /* Store current position for next frame */
+                window_drag_prev_position[slot] = *position;
                 window_drag_prev_initialized[slot] = 1;
             }
         }
@@ -8087,6 +8111,113 @@ static short redraw_resource_area_at_position(
     right = left + castle_scale_value(slot, storage->width);
     bottom = top + castle_scale_value(slot, storage->height);
     padding = RESOURCE_CORNER_MARKER_SIZE / 2 + 1;
+    left -= padding;
+    top -= padding;
+    right += padding;
+    bottom += padding;
+
+    work_right = (long long)work_x + work_width - 1;
+    work_bottom = (long long)work_y + work_height - 1;
+    if (left < work_x)
+    {
+        left = work_x;
+    }
+    if (top < work_y)
+    {
+        top = work_y;
+    }
+    if (right > work_right)
+    {
+        right = work_right;
+    }
+    if (bottom > work_bottom)
+    {
+        bottom = work_bottom;
+    }
+    if (left > right || top > bottom)
+    {
+        return 1;
+    }
+
+    redraw_area.g_x = (short)left;
+    redraw_area.g_y = (short)top;
+    redraw_area.g_w = (short)(right - left + 1);
+    redraw_area.g_h = (short)(bottom - top + 1);
+    redraw_window(window_handles[slot], &redraw_area);
+    return 1;
+}
+
+/**
+ * Redraws the throne at a specific position.
+ *
+ * This is used during drag operations to clear the old position and draw
+ * the new position of the throne without redrawing the entire castle.
+ *
+ * @param slot Document window slot.
+ * @param position Position of the throne in castle coordinates.
+ * @return Non-zero if the affected area was redrawn.
+ */
+static short redraw_throne_at_position(
+    short slot,
+    const CastleDataPoint *position
+)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    short padding;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long work_right;
+    long long work_bottom;
+    long long origin_x;
+    long long baseline_y;
+    CastleDataCastle *castle;
+    GRECT redraw_area;
+    long long throne_width;
+    long long throne_height;
+
+    if (slot < 0 || slot >= MAX_DOCUMENT_WINDOWS
+        || !window_handles[slot]
+        || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+
+    if (!castle_data_is_point_set(position))
+    {
+        return 1;
+    }
+    if (!wind_get(
+        window_handles[slot],
+        WF_WORKXYWH,
+        &work_x,
+        &work_y,
+        &work_width,
+        &work_height
+    ))
+    {
+        app_logger_write("Unable to get document work area for throne redraw.");
+        return 0;
+    }
+
+    origin_x = calculate_castle_origin_x(
+        slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(
+        slot, work_y, work_height, castle);
+    throne_width = castle_scale_value(slot, 30);
+    throne_height = castle_scale_value(slot, 25);
+    left = castle_screen_x(slot, origin_x, position->x);
+    top = castle_screen_y(slot, baseline_y, position->y) - throne_height;
+    right = left + throne_width;
+    bottom = top + throne_height;
+    padding = 2;
     left -= padding;
     top -= padding;
     right += padding;
