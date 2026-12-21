@@ -14,11 +14,21 @@ enum
     MENU_KEYBOARD_SHIFT_MASK = 0x0003, /**< Shift modifier bits from evnt_multi(). */
     MENU_ASCII_CTRL_Z = 26, /**< ASCII code for Ctrl+Z (Control-Z). */
     MENU_ASCII_CTRL_Y = 25, /**< ASCII code for Ctrl+Y (Control-Y). */
-    MENU_SCAN_Q = 0x10, /**< Atari ST scan code for Q. */
-    MENU_SCAN_W = 0x11, /**< Atari ST scan code for W. */
-    MENU_SCAN_O = 0x18, /**< Atari ST scan code for O. */
-    MENU_SCAN_S = 0x1f, /**< Atari ST scan code for S. */
+    MENU_SCAN_B = 0x30, /**< Atari ST scan code for B. */
+    MENU_SCAN_C = 0x2e, /**< Atari ST scan code for C. */
+    MENU_SCAN_L = 0x26, /**< Atari ST scan code for L. */
+    MENU_SCAN_M = 0x32, /**< Atari ST scan code for M. */
     MENU_SCAN_N = 0x31, /**< Atari ST scan code for N. */
+    MENU_SCAN_O = 0x18, /**< Atari ST scan code for O. */
+    MENU_SCAN_P = 0x19, /**< Atari ST scan code for P. */
+    MENU_SCAN_Q = 0x10, /**< Atari ST scan code for Q. */
+    MENU_SCAN_R = 0x13, /**< Atari ST scan code for R. */
+    MENU_SCAN_S = 0x1f, /**< Atari ST scan code for S. */
+    MENU_SCAN_T = 0x14, /**< Atari ST scan code for T. */
+    MENU_SCAN_W = 0x11, /**< Atari ST scan code for W. */
+    MENU_SCAN_CURSOR_LEFT = 0x4b, /**< Atari ST scan code for Cursor Left. */
+    MENU_SCAN_CURSOR_RIGHT = 0x4d, /**< Atari ST scan code for Cursor Right. */
+    MENU_SCAN_INSERT = 0x52, /**< Atari ST scan code for Insert. */
     MENU_SCAN_DELETE = 0x53, /**< Atari ST scan code for Delete. */
     MENU_SCAN_1 = 0x02, /**< Atari ST scan code for 1. */
     MENU_SCAN_2 = 0x03, /**< Atari ST scan code for 2. */
@@ -1106,6 +1116,26 @@ MenuAction menu_handle_key(short key, short key_state)
 
     switch (scan_code)
     {
+        case MENU_SCAN_B:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_cannonball_enabled
+                ? MENU_ACTION_ADD_BALL_STORAGE
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_C:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_cannon_enabled
+                ? MENU_ACTION_ADD_CANNON
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_L:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_wall_enabled
+                ? MENU_ACTION_ADD_WALL
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_M:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_money_enabled
+                ? MENU_ACTION_ADD_MONEY_STORAGE
+                : MENU_ACTION_NONE;
+
         case MENU_SCAN_N:
             return is_ctrl_pressed(key_state) && document_creation_enabled
                 ? MENU_ACTION_NEW
@@ -1116,9 +1146,19 @@ MenuAction menu_handle_key(short key, short key_state)
                 ? MENU_ACTION_OPEN
                 : MENU_ACTION_NONE;
 
-        case MENU_SCAN_W:
-            return is_ctrl_pressed(key_state) && close_enabled
-                ? MENU_ACTION_CLOSE
+        case MENU_SCAN_P:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_powder_enabled
+                ? MENU_ACTION_ADD_POWDER_STORAGE
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_Q:
+            return is_ctrl_pressed(key_state)
+                ? MENU_ACTION_QUIT
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_R:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_roof_enabled
+                ? MENU_ACTION_ADD_ROOF
                 : MENU_ACTION_NONE;
 
         case MENU_SCAN_S:
@@ -1132,14 +1172,46 @@ MenuAction menu_handle_key(short key, short key_state)
                 ? MENU_ACTION_SAVE
                 : MENU_ACTION_NONE;
 
-        case MENU_SCAN_Q:
-            return is_ctrl_pressed(key_state)
-                ? MENU_ACTION_QUIT
+        case MENU_SCAN_T:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_throne_enabled
+                ? MENU_ACTION_ADD_THRONE
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_W:
+            if (is_ctrl_pressed(key_state) && is_shift_pressed(key_state))
+            {
+                return add_wind_vane_enabled
+                    ? MENU_ACTION_ADD_WIND_VANE
+                    : MENU_ACTION_NONE;
+            }
+            return is_ctrl_pressed(key_state) && close_enabled
+                ? MENU_ACTION_CLOSE
                 : MENU_ACTION_NONE;
 
         case MENU_SCAN_DELETE:
+            if (is_ctrl_pressed(key_state) && is_shift_pressed(key_state))
+            {
+                return delete_castle_enabled
+                    ? MENU_ACTION_DELETE_CASTLE
+                    : MENU_ACTION_NONE;
+            }
             return delete_element_enabled
                 ? MENU_ACTION_DELETE_ELEMENT
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_INSERT:
+            return is_ctrl_pressed(key_state) && is_shift_pressed(key_state) && add_castle_enabled
+                ? MENU_ACTION_ADD_CASTLE
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_CURSOR_LEFT:
+            return is_shift_pressed(key_state) && previous_castle_enabled
+                ? MENU_ACTION_PREVIOUS_CASTLE
+                : MENU_ACTION_NONE;
+
+        case MENU_SCAN_CURSOR_RIGHT:
+            return is_shift_pressed(key_state) && next_castle_enabled
+                ? MENU_ACTION_NEXT_CASTLE
                 : MENU_ACTION_NONE;
 
         case MENU_SCAN_PLUS:
