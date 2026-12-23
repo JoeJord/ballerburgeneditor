@@ -6770,6 +6770,66 @@ short document_window_get_resources(
 }
 
 /**
+ * Returns the maximum values for the active castle's storage-backed resources.
+ *
+ * @param money_max Receives the maximum money capacity.
+ * @param powder_max Receives the maximum powder capacity.
+ * @param cannonballs_max Receives the maximum cannonball capacity.
+ * @param people_max Receives the maximum people value (always INT_MAX).
+ * @return Non-zero if an active castle was available.
+ */
+short document_window_get_resource_maximums(
+    int *money_max,
+    int *powder_max,
+    int *cannonballs_max,
+    int *people_max
+)
+{
+    short active_handle;
+    short slot;
+    const CastleDataCastle *castle;
+
+    if (!money_max || !powder_max || !cannonballs_max || !people_max)
+    {
+        app_logger_write("Resource maximum query received a null output pointer.");
+        return 0;
+    }
+
+    *money_max = 0;
+    *powder_max = 0;
+    *cannonballs_max = 0;
+    *people_max = 0;
+    slot = find_active_document(&active_handle);
+    if (slot < 0 || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+    *money_max = resource_storage_capacity(
+        &castle->money_storage,
+        RESOURCE_MONEY_UNIT_WIDTH,
+        RESOURCE_MONEY_UNIT_HEIGHT,
+        RESOURCE_MONEY_PER_UNIT
+    );
+    *powder_max = resource_storage_capacity(
+        &castle->powder_storage,
+        RESOURCE_POWDER_UNIT_WIDTH,
+        RESOURCE_POWDER_UNIT_HEIGHT,
+        RESOURCE_POWDER_PER_UNIT
+    );
+    *cannonballs_max = resource_storage_capacity(
+        &castle->cannonball_storage,
+        RESOURCE_BALL_UNIT_WIDTH,
+        RESOURCE_BALL_UNIT_HEIGHT,
+        RESOURCE_BALLS_PER_UNIT
+    );
+    *people_max = INT_MAX;
+    return 1;
+}
+
+/**
  * Returns the active document's selected castle for read-only inspection.
  *
  * @return Active castle, or null when no castle is selected.

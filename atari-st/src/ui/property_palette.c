@@ -73,6 +73,8 @@ static GRECT palette_bounds;
 static short palette_character_width;
 /** Most recently displayed resource values, for avoiding redundant redraws. */
 static int displayed_resources[4];
+/** Maximum values for each resource based on storage capacity. */
+static int displayed_maximums[4];
 /** Whether the displayed values currently represent an active castle. */
 static short displayed_castle_enabled;
 /** Whether a successful palette draw has populated the display cache. */
@@ -403,13 +405,14 @@ static void draw_scrollbar_thumb(short left, short top, short right, short botto
 }
 
 /**
- * Draws one outlined adjustment button.
+ * Draws one outlined adjustment button, using a dotted outline while disabled.
  *
  * @param x Button's left coordinate.
  * @param y Button's top coordinate.
  * @param label Button label.
+ * @param enabled Non-zero when the button should be enabled.
  */
-static void draw_button(short x, short y, const char *label)
+static void draw_button(short x, short y, const char *label, short enabled)
 {
     short points[10];
     short text_width;
@@ -424,13 +427,21 @@ static void draw_button(short x, short y, const char *label)
     points[7] = points[5];
     points[8] = x;
     points[9] = y;
+    vsl_color(palette_vdi_handle, 1);
+    vsl_type(palette_vdi_handle, enabled ? 1 : 7);
     v_pline(palette_vdi_handle, 5, points);
+    vsl_type(palette_vdi_handle, 1);
+    vst_effects(
+        palette_vdi_handle,
+        enabled ? TXT_NORMAL : TXT_LIGHT
+    );
     text_width = (short)(strlen(label) * palette_character_width);
     draw_text(
         x + (PROPERTY_PALETTE_BUTTON_SIZE - text_width) / 2,
         y + PROPERTY_PALETTE_BUTTON_SIZE - 4,
         label
     );
+    vst_effects(palette_vdi_handle, TXT_NORMAL);
 }
 
 /**
@@ -709,6 +720,9 @@ static short redraw_palette(const GRECT *redraw_area)
 
             for (row = 0; row < 4; row++)
             {
+                short decrement_enabled;
+                short increment_enabled;
+
                 baseline = palette_bounds.g_y + PROPERTY_PALETTE_FIRST_ROW_Y
                     + row * PROPERTY_PALETTE_ROW_HEIGHT + 13;
                 draw_text(
@@ -719,15 +733,20 @@ static short redraw_palette(const GRECT *redraw_area)
                 button_y = palette_bounds.g_y + PROPERTY_PALETTE_FIRST_ROW_Y
                     + row * PROPERTY_PALETTE_ROW_HEIGHT;
                 draw_value_field(row, button_y, values[row], value_text);
+                decrement_enabled = displayed_castle_enabled && values[row] > 0;
+                increment_enabled = displayed_castle_enabled
+                    && values[row] < displayed_maximums[row];
                 draw_button(
                     palette_bounds.g_x + PROPERTY_PALETTE_DECREMENT_X,
                     button_y,
-                    palette_button_labels[0]
+                    palette_button_labels[0],
+                    decrement_enabled
                 );
                 draw_button(
                     palette_bounds.g_x + PROPERTY_PALETTE_INCREMENT_X,
                     button_y,
-                    palette_button_labels[1]
+                    palette_button_labels[1],
+                    increment_enabled
                 );
             }
 
@@ -1275,6 +1294,7 @@ short property_palette_get_width(void)
 void property_palette_refresh(void)
 {
     int resources[4];
+    int maximums[4];
     short castle_enabled;
     short values_changed;
     short problems_changed;
@@ -1297,6 +1317,12 @@ void property_palette_refresh(void)
         &resources[1],
         &resources[2],
         &resources[3]
+    );
+    document_window_get_resource_maximums(
+        &maximums[0],
+        &maximums[1],
+        &maximums[2],
+        &maximums[3]
     );
     castle = document_window_get_active_castle();
     castle_revision = document_window_get_active_castle_revision();
@@ -1401,6 +1427,7 @@ void property_palette_refresh(void)
             values_changed = 1;
         }
         displayed_resources[index] = resources[index];
+        displayed_maximums[index] = maximums[index];
     }
     displayed_castle_enabled = castle_enabled;
     if (values_changed || problems_changed)

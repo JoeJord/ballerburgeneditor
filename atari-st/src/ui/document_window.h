@@ -143,6 +143,22 @@ short document_window_get_resources(
 );
 
 /**
+ * Returns the maximum values for the active castle's storage-backed resources.
+ *
+ * @param money_max Receives the maximum money capacity.
+ * @param powder_max Receives the maximum powder capacity.
+ * @param cannonballs_max Receives the maximum cannonball capacity.
+ * @param people_max Receives the maximum people value (always INT_MAX).
+ * @return Non-zero if an active castle was available.
+ */
+short document_window_get_resource_maximums(
+    int *money_max,
+    int *powder_max,
+    int *cannonballs_max,
+    int *people_max
+);
+
+/**
  * Returns the active document's selected castle for read-only inspection.
  *
  * @return Active castle, or null when no castle is selected.
