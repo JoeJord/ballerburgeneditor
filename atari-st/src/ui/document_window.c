@@ -324,6 +324,23 @@ static void draw_selection_highlight(
     long long origin_x,
     long long baseline_y
 );
+static short get_selection_redraw_rect(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y,
+    short selected_type,
+    size_t selected_index,
+    GRECT *redraw_rect
+);
+static short get_polygon_redraw_rect(
+    short slot,
+    const CastleDataPoint *points,
+    size_t point_count,
+    long long origin_x,
+    long long baseline_y,
+    GRECT *redraw_rect
+);
 static short update_object_position(
     short slot,
     short mouse_x,
@@ -358,6 +375,14 @@ static short redraw_resource_area_at_position(
     const CastleDataSize *storage
 );
 static short redraw_throne_at_position(
+    short slot,
+    const CastleDataPoint *position
+);
+static short redraw_cannon_at_position(
+    short slot,
+    const CastleDataPoint *position
+);
+static short redraw_wind_vane_at_position(
     short slot,
     const CastleDataPoint *position
 );
@@ -3279,6 +3304,8 @@ static void handle_object_click(
     short found;
     short inserted_vertex;
     short resource_corner;
+    short previous_selected_object_type;
+    size_t previous_selected_object_index;
     GRECT edge_marker_rect;
 
     if (!window_has_castle_document[slot]
@@ -3287,6 +3314,8 @@ static void handle_object_click(
         return;
     }
 
+    previous_selected_object_type = window_selected_object_type[slot];
+    previous_selected_object_index = window_selected_object_index[slot];
     castle = &window_documents[slot].castles[window_selected_castles[slot]];
     origin_x = calculate_castle_origin_x(slot, work_x, work_width, castle);
     baseline_y = calculate_castle_baseline_y(
@@ -3583,48 +3612,50 @@ static void handle_object_click(
         window_dragging[slot] = 0;
         window_drag_vertex_index[slot] = -1;
     }
-    else if (inserted_vertex)
-    {
-        window_dragging[slot] = 0;
-        window_drag_vertex_index[slot] = -1;
-    }
     else
     {
-        /* Initialize drag state when an object is selected */
-        window_dragging[slot] = 1;
-        window_drag_start_x[slot] = mouse_x;
-        window_drag_start_y[slot] = mouse_y;
-        window_drag_start_origin_x[slot] = origin_x;
-        window_drag_start_baseline_y[slot] = baseline_y;
-        window_drag_prev_initialized[slot] = 0;
-
-        /* Reset vertex index if not dragging a vertex */
-        if (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
-            && window_selected_object_type[slot] != CASTLE_OBJECT_ROOF)
+        if (inserted_vertex)
         {
+            window_dragging[slot] = 0;
             window_drag_vertex_index[slot] = -1;
         }
-
-        /* Store original position based on object type */
-        const CastleDataCastle *castle = &window_documents[slot].castles[window_selected_castles[slot]];
-        switch (window_selected_object_type[slot])
+        else
         {
-            case CASTLE_OBJECT_THRONE:
-                window_drag_original_x[slot] = castle->throne.x;
-                window_drag_original_y[slot] = castle->throne.y;
-                break;
-            case CASTLE_OBJECT_CANNON:
+            /* Initialize drag state when an object is selected */
+            window_dragging[slot] = 1;
+            window_drag_start_x[slot] = mouse_x;
+            window_drag_start_y[slot] = mouse_y;
+            window_drag_start_origin_x[slot] = origin_x;
+            window_drag_start_baseline_y[slot] = baseline_y;
+            window_drag_prev_initialized[slot] = 0;
+
+            /* Reset vertex index if not dragging a vertex */
+            if (window_selected_object_type[slot] != CASTLE_OBJECT_WALL
+                && window_selected_object_type[slot] != CASTLE_OBJECT_ROOF)
             {
-                size_t cannon_index = window_selected_object_index[slot];
-                if (cannon_index < castle->cannon_count)
-                {
-                    window_drag_original_x[slot] = castle->cannons[cannon_index].x;
-                    window_drag_original_y[slot] = castle->cannons[cannon_index].y;
-                }
-                break;
+                window_drag_vertex_index[slot] = -1;
             }
-            case CASTLE_OBJECT_WIND_VANE:
-                window_drag_original_x[slot] = castle->wind_vane.x;
+
+            /* Store original position based on object type */
+            const CastleDataCastle *castle = &window_documents[slot].castles[window_selected_castles[slot]];
+            switch (window_selected_object_type[slot])
+            {
+                case CASTLE_OBJECT_THRONE:
+                    window_drag_original_x[slot] = castle->throne.x;
+                    window_drag_original_y[slot] = castle->throne.y;
+                    break;
+                case CASTLE_OBJECT_CANNON:
+                {
+                    size_t cannon_index = window_selected_object_index[slot];
+                    if (cannon_index < castle->cannon_count)
+                    {
+                        window_drag_original_x[slot] = castle->cannons[cannon_index].x;
+                        window_drag_original_y[slot] = castle->cannons[cannon_index].y;
+                    }
+                    break;
+                }
+                case CASTLE_OBJECT_WIND_VANE:
+                    window_drag_original_x[slot] = castle->wind_vane.x;
                 window_drag_original_y[slot] = castle->wind_vane.y;
                 break;
             case CASTLE_OBJECT_MONEY:
@@ -3732,6 +3763,15 @@ static void handle_object_click(
                             );
                             set_window_title(window_handles[slot], title_buffer);
                         }
+                        /* Repaint the complete castle after a completed move or resize. */
+                        {
+                            GRECT redraw_area;
+                            redraw_area.g_x = work_x;
+                            redraw_area.g_y = work_y;
+                            redraw_area.g_w = work_width;
+                            redraw_area.g_h = work_height;
+                            redraw_window(window_handles[slot], &redraw_area);
+                        }
                     }
                     break;
                 }
@@ -3789,19 +3829,399 @@ static void handle_object_click(
             }
             graf_mouse(ARROW, NULL);
         }
+        }
     }
 
     window_edge_hover_index[slot] = -1;
 
-    /* Redraw the window to show selection highlight */
+    /* Repaint only the previous and new selection areas. */
+    if (previous_selected_object_type != CASTLE_OBJECT_NONE
+        && (previous_selected_object_type != window_selected_object_type[slot]
+            || previous_selected_object_index != window_selected_object_index[slot]))
     {
-        GRECT redraw_area;
-        redraw_area.g_x = work_x;
-        redraw_area.g_y = work_y;
-        redraw_area.g_w = work_width;
-        redraw_area.g_h = work_height;
-        redraw_window(window_handles[slot], &redraw_area);
+        GRECT previous_redraw_rect;
+
+        if (get_selection_redraw_rect(
+                slot,
+                castle,
+                origin_x,
+                baseline_y,
+                previous_selected_object_type,
+                previous_selected_object_index,
+                &previous_redraw_rect))
+        {
+            redraw_window(window_handles[slot], &previous_redraw_rect);
+        }
     }
+    if (window_selected_object_type[slot] != CASTLE_OBJECT_NONE)
+    {
+        GRECT current_redraw_rect;
+
+        if (get_selection_redraw_rect(
+                slot,
+                castle,
+                origin_x,
+                baseline_y,
+                window_selected_object_type[slot],
+                window_selected_object_index[slot],
+                &current_redraw_rect))
+        {
+            redraw_window(window_handles[slot], &current_redraw_rect);
+        }
+    }
+}
+
+/**
+ * Gets the work-area rectangle needed to repaint one selected object.
+ *
+ * @param slot Window slot index.
+ * @param castle Castle being displayed.
+ * @param origin_x Castle origin X coordinate.
+ * @param baseline_y Castle baseline Y coordinate.
+ * @param selected_type Selected object type.
+ * @param selected_index Selected object or polygon index.
+ * @param redraw_rect Receives the clipped redraw rectangle.
+ * @return Non-zero if the selected object has a positive visible rectangle.
+ */
+static short get_selection_redraw_rect(
+    short slot,
+    const CastleDataCastle *castle,
+    long long origin_x,
+    long long baseline_y,
+    short selected_type,
+    size_t selected_index,
+    GRECT *redraw_rect
+)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    long long left = 0;
+    long long top = 0;
+    long long right = -1;
+    long long bottom = -1;
+    long long rect_x = 0;
+    long long rect_y = 0;
+    long long rect_width = 0;
+    long long rect_height = 0;
+    short should_draw = 0;
+    size_t index;
+
+    if (!castle
+        || !redraw_rect
+        || !wind_get(
+            window_handles[slot],
+            WF_WORKXYWH,
+            &work_x,
+            &work_y,
+            &work_width,
+            &work_height))
+    {
+        return 0;
+    }
+
+    switch (selected_type)
+    {
+        case CASTLE_OBJECT_THRONE:
+            if (castle_data_is_point_set(&castle->throne))
+            {
+                rect_x = castle_screen_x(slot, origin_x, castle->throne.x);
+                rect_y = castle_screen_y(slot, baseline_y, castle->throne.y)
+                    - castle_scale_value(slot, 25);
+                rect_width = castle_scale_value(slot, 30);
+                rect_height = castle_scale_value(slot, 25);
+                should_draw = 1;
+            }
+            break;
+
+        case CASTLE_OBJECT_CANNON:
+            if (selected_index < castle->cannon_count
+                && castle_data_is_point_set(&castle->cannons[selected_index]))
+            {
+                rect_x = castle_screen_x(
+                    slot, origin_x, castle->cannons[selected_index].x);
+                rect_y = castle_screen_y(
+                    slot, baseline_y, castle->cannons[selected_index].y)
+                    - castle_scale_value(slot, 11);
+                rect_width = castle_scale_value(slot, 19) + 1;
+                rect_height = castle_scale_value(slot, 11) + 1;
+                should_draw = 1;
+            }
+            break;
+
+        case CASTLE_OBJECT_WIND_VANE:
+            if (castle_data_is_point_set(&castle->wind_vane))
+            {
+                rect_x = castle_screen_x(slot, origin_x, castle->wind_vane.x)
+                    - castle_scale_value(slot, WIND_VANE_CLEAR_WIDTH) / 2;
+                rect_y = castle_screen_y(slot, baseline_y, castle->wind_vane.y)
+                    - castle_scale_value(slot, WIND_VANE_CLEAR_HEIGHT);
+                rect_width = castle_scale_value(slot, WIND_VANE_CLEAR_WIDTH);
+                rect_height = castle_scale_value(slot, WIND_VANE_CLEAR_HEIGHT);
+                should_draw = 1;
+            }
+            break;
+
+        case CASTLE_OBJECT_MONEY:
+            if (castle_data_is_point_set(&castle->money))
+            {
+                rect_x = castle_screen_x(slot, origin_x, castle->money.x);
+                rect_y = castle_screen_y(
+                    slot, baseline_y,
+                    castle->money.y + castle->money_storage.height) + 1;
+                rect_width = castle_scale_value(
+                    slot, castle->money_storage.width) + 1;
+                rect_height = castle_scale_value(
+                    slot, castle->money_storage.height) + 1;
+                should_draw = 1;
+            }
+            break;
+
+        case CASTLE_OBJECT_POWDER:
+            if (castle_data_is_point_set(&castle->powder))
+            {
+                rect_x = castle_screen_x(slot, origin_x, castle->powder.x);
+                rect_y = castle_screen_y(
+                    slot, baseline_y,
+                    castle->powder.y + castle->powder_storage.height) + 1;
+                rect_width = castle_scale_value(
+                    slot, castle->powder_storage.width) + 1;
+                rect_height = castle_scale_value(
+                    slot, castle->powder_storage.height) + 1;
+                should_draw = 1;
+            }
+            break;
+
+        case CASTLE_OBJECT_CANNONBALLS:
+            if (castle_data_is_point_set(&castle->cannonballs))
+            {
+                rect_x = castle_screen_x(slot, origin_x, castle->cannonballs.x);
+                rect_y = castle_screen_y(
+                    slot, baseline_y,
+                    castle->cannonballs.y + castle->cannonball_storage.height) + 1;
+                rect_width = castle_scale_value(
+                    slot, castle->cannonball_storage.width) + 1;
+                rect_height = castle_scale_value(
+                    slot, castle->cannonball_storage.height) + 1;
+                should_draw = 1;
+            }
+            break;
+
+        case CASTLE_OBJECT_WALL:
+        case CASTLE_OBJECT_ROOF:
+            if (selected_index < castle->drawing_count
+                && castle->drawing[selected_index].type
+                    == CASTLE_DATA_DRAW_POLYGON)
+            {
+                const CastleDataPolygon *polygon =
+                    &castle->drawing[selected_index].value.polygon;
+
+                if (polygon->point_count > 0)
+                {
+                    left = castle_screen_x(
+                        slot, origin_x, polygon->points[0].x);
+                    top = castle_screen_y(
+                        slot, baseline_y, polygon->points[0].y);
+                    right = left;
+                    bottom = top;
+                    for (index = 1; index < polygon->point_count; index++)
+                    {
+                        long long screen_x = castle_screen_x(
+                            slot, origin_x, polygon->points[index].x);
+                        long long screen_y = castle_screen_y(
+                            slot, baseline_y, polygon->points[index].y);
+                        if (screen_x < left)
+                        {
+                            left = screen_x;
+                        }
+                        if (screen_x > right)
+                        {
+                            right = screen_x;
+                        }
+                        if (screen_y < top)
+                        {
+                            top = screen_y;
+                        }
+                        if (screen_y > bottom)
+                        {
+                            bottom = screen_y;
+                        }
+                    }
+                    left -= 6;
+                    top -= 6;
+                    right += 6;
+                    bottom += 6;
+                    should_draw = 1;
+                }
+            }
+            break;
+
+        default:
+            break;
+    }
+
+    if (!should_draw)
+    {
+        return 0;
+    }
+
+    if (selected_type != CASTLE_OBJECT_WALL
+        && selected_type != CASTLE_OBJECT_ROOF)
+    {
+        rect_x -= SELECTION_FRAME_PADDING;
+        rect_y -= SELECTION_FRAME_PADDING;
+        rect_width += 2 * SELECTION_FRAME_PADDING;
+        rect_height += 2 * SELECTION_FRAME_PADDING;
+        left = rect_x;
+        top = rect_y;
+        right = rect_x + rect_width - 1;
+        bottom = rect_y + rect_height - 1;
+    }
+
+    if (left < work_x)
+    {
+        left = work_x;
+    }
+    if (top < work_y)
+    {
+        top = work_y;
+    }
+    if (right >= work_x + work_width)
+    {
+        right = work_x + work_width - 1;
+    }
+    if (bottom >= work_y + work_height)
+    {
+        bottom = work_y + work_height - 1;
+    }
+    if (left > SHRT_MAX || top > SHRT_MAX
+        || right < SHRT_MIN || bottom < SHRT_MIN
+        || right < left || bottom < top)
+    {
+        return 0;
+    }
+
+    if (left < SHRT_MIN)
+    {
+        left = SHRT_MIN;
+    }
+    if (top < SHRT_MIN)
+    {
+        top = SHRT_MIN;
+    }
+    if (right > SHRT_MAX)
+    {
+        right = SHRT_MAX;
+    }
+    if (bottom > SHRT_MAX)
+    {
+        bottom = SHRT_MAX;
+    }
+
+    redraw_rect->g_x = (short)left;
+    redraw_rect->g_y = (short)top;
+    redraw_rect->g_w = (short)(right - left + 1);
+    redraw_rect->g_h = (short)(bottom - top + 1);
+    return redraw_rect->g_w > 0 && redraw_rect->g_h > 0;
+}
+
+/**
+ * Gets the clipped redraw rectangle for a polygon point array.
+ */
+static short get_polygon_redraw_rect(
+    short slot,
+    const CastleDataPoint *points,
+    size_t point_count,
+    long long origin_x,
+    long long baseline_y,
+    GRECT *redraw_rect
+)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    size_t index;
+
+    if (!points
+        || point_count == 0
+        || !redraw_rect
+        || !wind_get(
+            window_handles[slot],
+            WF_WORKXYWH,
+            &work_x,
+            &work_y,
+            &work_width,
+            &work_height))
+    {
+        return 0;
+    }
+
+    left = castle_screen_x(slot, origin_x, points[0].x);
+    top = castle_screen_y(slot, baseline_y, points[0].y);
+    right = left;
+    bottom = top;
+    for (index = 1; index < point_count; index++)
+    {
+        long long screen_x = castle_screen_x(
+            slot, origin_x, points[index].x);
+        long long screen_y = castle_screen_y(
+            slot, baseline_y, points[index].y);
+        if (screen_x < left)
+        {
+            left = screen_x;
+        }
+        if (screen_x > right)
+        {
+            right = screen_x;
+        }
+        if (screen_y < top)
+        {
+            top = screen_y;
+        }
+        if (screen_y > bottom)
+        {
+            bottom = screen_y;
+        }
+    }
+
+    left -= 6;
+    top -= 6;
+    right += 6;
+    bottom += 6;
+    if (left < work_x)
+    {
+        left = work_x;
+    }
+    if (top < work_y)
+    {
+        top = work_y;
+    }
+    if (right >= work_x + work_width)
+    {
+        right = work_x + work_width - 1;
+    }
+    if (bottom >= work_y + work_height)
+    {
+        bottom = work_y + work_height - 1;
+    }
+    if (left > SHRT_MAX || top > SHRT_MAX
+        || right < SHRT_MIN || bottom < SHRT_MIN
+        || right < left || bottom < top)
+    {
+        return 0;
+    }
+
+    redraw_rect->g_x = (short)left;
+    redraw_rect->g_y = (short)top;
+    redraw_rect->g_w = (short)(right - left + 1);
+    redraw_rect->g_h = (short)(bottom - top + 1);
+    return redraw_rect->g_w > 0 && redraw_rect->g_h > 0;
 }
 
 /**
@@ -4512,15 +4932,126 @@ static short update_object_position(
                 window_drag_prev_initialized[slot] = 1;
             }
         }
+        else if (window_selected_object_type[slot] == CASTLE_OBJECT_CANNON)
+        {
+            size_t cannon_index = window_selected_object_index[slot];
+            if (cannon_index < castle->cannon_count
+                && castle_data_is_point_set(&castle->cannons[cannon_index]))
+            {
+                CastleDataPoint *position = &castle->cannons[cannon_index];
+
+                /* Clear previous position if initialized */
+                if (window_drag_prev_initialized[slot])
+                {
+                    redraw_cannon_at_position(slot, &window_drag_prev_position[slot]);
+                }
+
+                /* Draw new position */
+                redraw_cannon_at_position(slot, position);
+
+                /* Store current position for next frame */
+                window_drag_prev_position[slot] = *position;
+                window_drag_prev_initialized[slot] = 1;
+            }
+        }
+        else if (window_selected_object_type[slot] == CASTLE_OBJECT_WIND_VANE)
+        {
+            CastleDataPoint *position = &castle->wind_vane;
+
+            if (castle_data_is_point_set(position))
+            {
+                /* Clear previous position if initialized */
+                if (window_drag_prev_initialized[slot])
+                {
+                    redraw_wind_vane_at_position(slot, &window_drag_prev_position[slot]);
+                }
+
+                /* Draw new position */
+                redraw_wind_vane_at_position(slot, position);
+
+                /* Store current position for next frame */
+                window_drag_prev_position[slot] = *position;
+                window_drag_prev_initialized[slot] = 1;
+            }
+        }
         else
         {
-            /* Other objects - redraw the full window */
-            GRECT redraw_area;
-            redraw_area.g_x = work_x;
-            redraw_area.g_y = work_y;
-            redraw_area.g_w = work_width;
-            redraw_area.g_h = work_height;
-            redraw_window(window_handles[slot], &redraw_area);
+            if (window_selected_object_type[slot] == CASTLE_OBJECT_WALL
+                || window_selected_object_type[slot] == CASTLE_OBJECT_ROOF)
+            {
+                size_t polygon_index = window_selected_object_index[slot];
+
+                if (polygon_index < castle->drawing_count
+                    && castle->drawing[polygon_index].type
+                        == CASTLE_DATA_DRAW_POLYGON)
+                {
+                    const CastleDataPolygon *polygon =
+                        &castle->drawing[polygon_index].value.polygon;
+                    GRECT original_rect;
+                    GRECT current_rect;
+                    GRECT redraw_rect;
+                    short work_x;
+                    short work_y;
+                    short work_width;
+                    short work_height;
+
+                    if (window_drag_original_polygon[slot]
+                        && window_drag_polygon_point_count[slot] > 0
+                        && wind_get(
+                            window_handles[slot],
+                            WF_WORKXYWH,
+                            &work_x,
+                            &work_y,
+                            &work_width,
+                            &work_height))
+                    {
+                        long long origin_x =
+                            calculate_castle_origin_x(slot, work_x, work_width, castle);
+                        long long baseline_y =
+                            calculate_castle_baseline_y(slot, work_y, work_height, castle);
+
+                        if (get_polygon_redraw_rect(
+                                slot,
+                                window_drag_original_polygon[slot],
+                                window_drag_polygon_point_count[slot],
+                                origin_x,
+                                baseline_y,
+                                &original_rect)
+                            && get_polygon_redraw_rect(
+                                slot,
+                                polygon->points,
+                                polygon->point_count,
+                                origin_x,
+                                baseline_y,
+                                &current_rect))
+                        {
+                            redraw_rect.g_x = original_rect.g_x < current_rect.g_x
+                                ? original_rect.g_x : current_rect.g_x;
+                            redraw_rect.g_y = original_rect.g_y < current_rect.g_y
+                                ? original_rect.g_y : current_rect.g_y;
+                            {
+                                short original_right = (short)(
+                                    original_rect.g_x + original_rect.g_w - 1);
+                                short current_right = (short)(
+                                    current_rect.g_x + current_rect.g_w - 1);
+                                short original_bottom = (short)(
+                                    original_rect.g_y + original_rect.g_h - 1);
+                                short current_bottom = (short)(
+                                    current_rect.g_y + current_rect.g_h - 1);
+                                short right = original_right > current_right
+                                    ? original_right : current_right;
+                                short bottom = original_bottom > current_bottom
+                                    ? original_bottom : current_bottom;
+                                redraw_rect.g_w =
+                                    (short)(right - redraw_rect.g_x + 1);
+                                redraw_rect.g_h =
+                                    (short)(bottom - redraw_rect.g_y + 1);
+                            }
+                            redraw_window(window_handles[slot], &redraw_rect);
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -8217,6 +8748,216 @@ static short redraw_throne_at_position(
     top = castle_screen_y(slot, baseline_y, position->y) - throne_height;
     right = left + throne_width;
     bottom = top + throne_height;
+    padding = 2;
+    left -= padding;
+    top -= padding;
+    right += padding;
+    bottom += padding;
+
+    work_right = (long long)work_x + work_width - 1;
+    work_bottom = (long long)work_y + work_height - 1;
+    if (left < work_x)
+    {
+        left = work_x;
+    }
+    if (top < work_y)
+    {
+        top = work_y;
+    }
+    if (right > work_right)
+    {
+        right = work_right;
+    }
+    if (bottom > work_bottom)
+    {
+        bottom = work_bottom;
+    }
+    if (left > right || top > bottom)
+    {
+        return 1;
+    }
+
+    redraw_area.g_x = (short)left;
+    redraw_area.g_y = (short)top;
+    redraw_area.g_w = (short)(right - left + 1);
+    redraw_area.g_h = (short)(bottom - top + 1);
+    redraw_window(window_handles[slot], &redraw_area);
+    return 1;
+}
+
+/**
+ * Redraws a cannon at a specific position.
+ *
+ * This is used during drag operations to clear the old position and draw
+ * the new position of a cannon without redrawing the entire castle.
+ *
+ * @param slot Document window slot.
+ * @param position Position of the cannon in castle coordinates.
+ * @return Non-zero if the affected area was redrawn.
+ */
+static short redraw_cannon_at_position(
+    short slot,
+    const CastleDataPoint *position
+)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    short padding;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long work_right;
+    long long work_bottom;
+    long long origin_x;
+    long long baseline_y;
+    long long cannon_width;
+    long long cannon_height;
+    CastleDataCastle *castle;
+    GRECT redraw_area;
+
+    if (slot < 0 || slot >= MAX_DOCUMENT_WINDOWS
+        || !window_handles[slot]
+        || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+
+    if (!castle_data_is_point_set(position))
+    {
+        return 1;
+    }
+    if (!wind_get(
+        window_handles[slot],
+        WF_WORKXYWH,
+        &work_x,
+        &work_y,
+        &work_width,
+        &work_height
+    ))
+    {
+        app_logger_write("Unable to get document work area for cannon redraw.");
+        return 0;
+    }
+
+    origin_x = calculate_castle_origin_x(slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(slot, work_y, work_height, castle);
+    cannon_width = castle_scale_value(slot, 19) + 1;
+    cannon_height = castle_scale_value(slot, 11) + 1;
+    left = castle_screen_x(slot, origin_x, position->x);
+    top = castle_screen_y(slot, baseline_y, position->y) - cannon_height;
+    right = left + cannon_width;
+    bottom = top + cannon_height;
+    padding = 2;
+    left -= padding;
+    top -= padding;
+    right += padding;
+    bottom += padding;
+
+    work_right = (long long)work_x + work_width - 1;
+    work_bottom = (long long)work_y + work_height - 1;
+    if (left < work_x)
+    {
+        left = work_x;
+    }
+    if (top < work_y)
+    {
+        top = work_y;
+    }
+    if (right > work_right)
+    {
+        right = work_right;
+    }
+    if (bottom > work_bottom)
+    {
+        bottom = work_bottom;
+    }
+    if (left > right || top > bottom)
+    {
+        return 1;
+    }
+
+    redraw_area.g_x = (short)left;
+    redraw_area.g_y = (short)top;
+    redraw_area.g_w = (short)(right - left + 1);
+    redraw_area.g_h = (short)(bottom - top + 1);
+    redraw_window(window_handles[slot], &redraw_area);
+    return 1;
+}
+
+/**
+ * Redraws the wind vane at a specific position.
+ *
+ * This is used during drag operations to clear the old position and draw
+ * the new position of the wind vane without redrawing the entire castle.
+ *
+ * @param slot Document window slot.
+ * @param position Position of the wind vane in castle coordinates.
+ * @return Non-zero if the affected area was redrawn.
+ */
+static short redraw_wind_vane_at_position(
+    short slot,
+    const CastleDataPoint *position
+)
+{
+    short work_x;
+    short work_y;
+    short work_width;
+    short work_height;
+    short padding;
+    long long left;
+    long long top;
+    long long right;
+    long long bottom;
+    long long work_right;
+    long long work_bottom;
+    long long origin_x;
+    long long baseline_y;
+    long long vane_width;
+    long long vane_height;
+    CastleDataCastle *castle;
+    GRECT redraw_area;
+
+    if (slot < 0 || slot >= MAX_DOCUMENT_WINDOWS
+        || !window_handles[slot]
+        || !window_has_castle_document[slot]
+        || window_documents[slot].castle_count == 0)
+    {
+        return 0;
+    }
+
+    castle = &window_documents[slot].castles[window_selected_castles[slot]];
+
+    if (!castle_data_is_point_set(position))
+    {
+        return 1;
+    }
+    if (!wind_get(
+        window_handles[slot],
+        WF_WORKXYWH,
+        &work_x,
+        &work_y,
+        &work_width,
+        &work_height
+    ))
+    {
+        app_logger_write("Unable to get document work area for wind vane redraw.");
+        return 0;
+    }
+
+    origin_x = calculate_castle_origin_x(slot, work_x, work_width, castle);
+    baseline_y = calculate_castle_baseline_y(slot, work_y, work_height, castle);
+    vane_width = castle_scale_value(slot, WIND_VANE_CLEAR_WIDTH);
+    vane_height = castle_scale_value(slot, WIND_VANE_CLEAR_HEIGHT);
+    left = castle_screen_x(slot, origin_x, position->x) - vane_width / 2;
+    top = castle_screen_y(slot, baseline_y, position->y) - vane_height;
+    right = left + vane_width;
+    bottom = top + vane_height;
     padding = 2;
     left -= padding;
     top -= padding;

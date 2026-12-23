@@ -134,7 +134,12 @@ then invokes the corresponding feature module.
    by clicking, `handle_object_click()` enters a polling loop using `evnt_mouse()`
    to track mouse movement while the button is held down, updating the selected
    object's position in real-time and marking the document as modified when the
-   drag completes.
+   drag completes. Selection changes repaint only the previous and new object's
+   clipped screen rectangles; polygons use their point bounding box and the
+   deselected object's highlight is cleared through the normal castle renderer.
+   Completed object moves and resource resizes repaint the complete castle once
+   to correct drag rendering artifacts; a click that only selects or deselects
+   an object does not use this full-work-area redraw.
 5. `main()` dispatches New to `document_window_create()`, Open through the GEM
    file selector and `document_window_open_file()`, Close to
    `document_window_close_top()`, Undo and Redo to
